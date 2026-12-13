@@ -89,3 +89,15 @@ nav button.active { color: var(--accent); font-weight: 700; box-shadow: inset 0 
 .sheetBar select { flex: 1; min-width: 0; padding: 6px; background: #1b2230; color: inherit; border: 1px solid #334; border-radius: 8px; font-size: 14px; }
 .sheetBar.mini:not(.multi) { display: none; }
 .brand .ver.new { opacity: 1; color: #fff; background: #d63aff; border-radius: 6px; padding: 1px 5px; cursor: pointer; }
+
+/* pavé numérique des balises */
+.keypad { position: fixed; left: 0; right: 0; bottom: 0; z-index: 1200; background: #141a24; border-top: 2px solid var(--accent); padding: 10px 10px calc(10px + env(safe-area-inset-bottom)); box-shadow: 0 -6px 20px rgba(0,0,0,.5); }
+.keypad.hidden { display: none; }
+.kp-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-size: 18px; }
+.kp-head input { width: 90px; font-size: 28px; font-weight: 700; text-align: center; background: #0b0f16; color: #fff; border: 2px solid #334; border-radius: 10px; padding: 4px; }
+.kp-score { flex: 1; font-size: 16px; padding: 10px 4px; border-radius: 10px; }
+.kp-score.sel { background: var(--mag); color: #fff; border-color: var(--mag); }
+.kp-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.kp-grid button { font-size: 28px; font-weight: 700; padding: 14px 0; border-radius: 12px; }
+.kp-foot { display: flex; gap: 8px; margin-top: 8px; }
+.kp-foot button { flex: 1; padding: 10px; }

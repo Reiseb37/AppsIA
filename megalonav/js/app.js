@@ -5,7 +5,6 @@ import { fetchOverpass } from './core/osm.js';
 import { DEFAULT_SETTINGS, CLASS_LABELS } from './core/costs.js';
 import { buildGPX, densify } from './core/gpx.js';
 import { detectForbidden, F_OFF, F_ZONE, F_ROUTE } from './core/forbid.js';
-import { detectControls } from './core/controls.js';
 import { idbGet, idbSet, loadState, saveState } from './store.js';
 
 const L = window.L;
@@ -40,7 +39,7 @@ const S = Object.assign(
   loadState() || {}
 );
 S.settings = { ...DEFAULT_SETTINGS, ...S.settings };
-export const VERSION = 'v1.9';
+export const VERSION = 'v2.0';
 document.getElementById('appVer').textContent = VERSION;
 
 // ---------------------------------------------------------------- mise à jour de l'appli
@@ -749,41 +748,78 @@ $$('#ctlTools button, #forbidTools button[data-tool]').forEach((b) =>
 const nextNum = () => Math.max(30, ...S.controls.map((c) => c.num || 0)) + 1;
 function addControlAt(img) {
   if (tool === 'pan') return;
+  // pavé encore ouvert : on valide la balise en cours avant d'en poser une autre
+  if (editing && !$('#ctlEdit').classList.contains('hidden')) {
+    $('#ctlOk').click();
+    if (editing) return;
+  }
   if (tool === 'start') S.start = { img, sheet: SH() };
   else if (tool === 'finish') S.finish = { img, sheet: SH() };
   else {
     const c = { id: 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), num: nextNum(), score: tool === 'c5' ? 5 : 1, img, sheet: SH() };
     S.controls.push(c);
-    openEdit(c);
+    openEdit(c, true);
   }
   S.plan = null;
   save();
   refreshLayers();
 }
-function openEdit(c) {
+// pavé numérique : un toucher sur la carte crée la balise, on tape son numéro, ✓, et on passe à la suivante
+let kpNew = false, kpScore = 1;
+function openEdit(c, isNew = false) {
   editing = c;
+  kpNew = isNew;
+  kpScore = c.score;
   $('#ctlEdit').classList.remove('hidden');
-  $('#ctlNum').value = c.num;
-  $('#ctlScore').value = String(c.score);
+  $('#ctlNum').value = isNew ? '' : String(c.num);
+  kpShowScore();
 }
-$('#ctlOk').addEventListener('click', () => {
-  if (!editing) return;
-  editing.num = parseInt($('#ctlNum').value, 10) || editing.num;
-  editing.score = parseInt($('#ctlScore').value, 10);
+function kpShowScore() {
+  $('#kpS1').classList.toggle('sel', kpScore === 1);
+  $('#kpS5').classList.toggle('sel', kpScore === 5);
+}
+function closeEdit() {
   editing = null;
   $('#ctlEdit').classList.add('hidden');
   S.plan = null;
   save();
   refreshLayers();
+}
+$$('#ctlEdit [data-k]').forEach((b) => b.addEventListener('click', () => {
+  const f = $('#ctlNum');
+  if (b.dataset.k === 'back') f.value = f.value.slice(0, -1);
+  else if (f.value.length < 3) f.value += b.dataset.k;
+}));
+$('#kpS1').addEventListener('click', () => { kpScore = 1; kpShowScore(); });
+$('#kpS5').addEventListener('click', () => { kpScore = 5; kpShowScore(); });
+$('#ctlOk').addEventListener('click', () => {
+  if (!editing) return;
+  const n = parseInt($('#ctlNum').value, 10);
+  if (n) {
+    const dup = S.controls.find((c) => c !== editing && c.num === n && c.sheet === editing.sheet);
+    if (dup) return toast(`La balise ${n} est déjà posée sur cette carte`);
+    editing.num = n;
+  }
+  editing.score = kpScore;
+  closeEdit();
 });
 $('#ctlDel').addEventListener('click', () => {
   if (!editing) return;
   S.controls = S.controls.filter((c) => c !== editing);
-  editing = null;
-  $('#ctlEdit').classList.add('hidden');
-  S.plan = null;
-  save();
-  refreshLayers();
+  closeEdit();
+});
+$('#ctlCancel').addEventListener('click', () => {
+  if (!editing) return;
+  if (kpNew) S.controls = S.controls.filter((c) => c !== editing);
+  closeEdit();
+});
+// clavier physique (ordinateur)
+document.addEventListener('keydown', (e) => {
+  if (!editing || $('#ctlEdit').classList.contains('hidden')) return;
+  if (/^[0-9]$/.test(e.key)) $(`#ctlEdit [data-k="${e.key}"]`).click();
+  else if (e.key === 'Backspace') $('#ctlEdit [data-k="back"]').click();
+  else if (e.key === 'Enter') $('#ctlOk').click();
+  else if (e.key === 'Escape') $('#ctlCancel').click();
 });
 
 function ctlIcon(c, extra = '') {
@@ -859,9 +895,8 @@ async function runDetect(auto) {
   if (!S.photo) return toast('Prends d’abord la photo du plan');
   if (!H) return toast('Cale d’abord la photo (onglet 2)');
   runDetect.running = true;
-  busy('Lecture automatique des balises et des interdits (≈ 15 s)…');
+  busy('Lecture automatique des zones et voies interdites (≈ 10 s)…');
   await new Promise((r) => setTimeout(r, 50));
-  let nCtl = 0;
   try {
     const blob = await idbGet('photo');
     const bmp = await createImageBitmap(blob);
@@ -874,22 +909,6 @@ async function runDetect(auto) {
     ctx.drawImage(bmp, 0, 0, w, h);
     const rgba = ctx.getImageData(0, 0, w, h).data;
     const mPerPx = mPerPhotoPx() / scale;
-    // balises : cercles violets (seulement si aucune balise n'est encore posée sur cette carte)
-    if (!S.controls.some((c) => c.sheet === SH())) {
-      const circles = detectControls(rgba, w, h, mPerPx);
-      const known = S.controls.map(cImg).filter(Boolean);
-      const mPerPhoto = mPerPx * scale;
-      for (const cc of circles) {
-        const img = [cc.x / scale, cc.y / scale];
-        if (known.some((p) => Math.hypot(p[0] - img[0], p[1] - img[1]) * mPerPhoto < 40)) continue;
-        if ([S.start, S.finish].map(cImg).some((p) => p && Math.hypot(p[0] - img[0], p[1] - img[1]) * mPerPhoto < 40)) continue;
-        S.controls.push({ id: 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), num: nextNum(), score: 1, img, sheet: SH(), auto: true });
-        nCtl++;
-      }
-      if (nCtl) { S.plan = null; save(); }
-      busy('Lecture des zones et voies interdites…');
-      await new Promise((r) => setTimeout(r, 30));
-    }
     const exclude = [
       ...S.controls.map(cImg).filter(Boolean).map((p) => ({ x: p[0] * scale, y: p[1] * scale, rM: 45 })),
       ...[S.start, S.finish].map(cImg).filter(Boolean).map((p) => ({ x: p[0] * scale, y: p[1] * scale, rM: 55 })),
@@ -909,7 +928,7 @@ async function runDetect(auto) {
     makeForbidOverlay();
     await applyForbiddenNow();
     const nz = S.forbidComps.filter((c) => c.type === F_ZONE).length, nr = S.forbidComps.filter((c) => c.type === F_ROUTE).length;
-    toast(`Lu sur la photo : ${nCtl ? nCtl + ' balise(s), ' : ''}${nz} zone(s) interdite(s) et ${nr} voie(s). Touche une balise pour son numéro et ses points ; ajoute celles qui manquent d’un toucher.`, 7000);
+    toast(`Interdits lus sur la photo : ${nz} zone(s) et ${nr} voie(s). Touche ✎ puis l’élément pour corriger une erreur.`, 7000);
   } catch (err) {
     toast('Erreur d’analyse : ' + err.message, 5000);
   } finally {

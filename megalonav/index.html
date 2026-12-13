@@ -102,12 +102,23 @@
         </div>
         <div id="forbidInfo" class="info"></div>
         <div id="ctlInfo" class="info"></div>
-        <div id="ctlEdit" class="edit hidden">
-          <span>Balise</span>
-          <input id="ctlNum" type="number" inputmode="numeric">
-          <select id="ctlScore"><option value="1">1 pt</option><option value="5">5 pts</option></select>
-          <button id="ctlDel" class="danger">Suppr.</button>
-          <button id="ctlOk" class="primary">OK</button>
+        <div id="ctlEdit" class="keypad hidden">
+          <div class="kp-head">
+            <span>Balise n°</span>
+            <input id="ctlNum" readonly inputmode="none" placeholder="—">
+            <button id="kpS1" class="kp-score">1 pt</button>
+            <button id="kpS5" class="kp-score">5 pts</button>
+          </div>
+          <div class="kp-grid">
+            <button data-k="1">1</button><button data-k="2">2</button><button data-k="3">3</button>
+            <button data-k="4">4</button><button data-k="5">5</button><button data-k="6">6</button>
+            <button data-k="7">7</button><button data-k="8">8</button><button data-k="9">9</button>
+            <button data-k="back">⌫</button><button data-k="0">0</button><button id="ctlOk" class="primary">✓</button>
+          </div>
+          <div class="kp-foot">
+            <button id="ctlDel" class="danger">Supprimer la balise</button>
+            <button id="ctlCancel">Annuler</button>
+          </div>
         </div>
       </div>
     </section>
