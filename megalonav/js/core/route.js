@@ -122,9 +122,12 @@ export function minOf(table) {
   return m;
 }
 
-function idxAt(g, p) {
-  const c = Math.floor((p[0] - g.x0) / g.cell), r = Math.floor((p[1] - g.y0) / g.cell);
-  return c < 0 || r < 0 || c >= g.W || r >= g.H ? -1 : r * g.W + c;
+// Altitude interpolée (bilinéaire entre centres de cellules).
+export function elevAt(g, x, y) {
+  const fx = Math.min(g.W - 1.001, Math.max(0, (x - g.x0) / g.cell - 0.5));
+  const fy = Math.min(g.H - 1.001, Math.max(0, (y - g.y0) / g.cell - 0.5));
+  const c = Math.floor(fx), r = Math.floor(fy), u = fx - c, v = fy - r, W = g.W, e = g.elev;
+  return e[r * W + c] * (1 - u) * (1 - v) + e[r * W + c + 1] * u * (1 - v) + e[(r + 1) * W + c] * (1 - u) * v + e[(r + 1) * W + c + 1] * u * v;
 }
 
 // Coût d'un segment droit (somme coût×longueur), échantillonné tous les cell/2.
@@ -134,21 +137,25 @@ export function lineCost(g, cost, a, b) {
   const step = len / n;
   let s = 0;
   const elev = g.elev;
-  let slope = 1;
-  if (elev) {
-    const ia = idxAt(g, a), ib = idxAt(g, b);
-    if (ia >= 0 && ib >= 0 && len > 0) slope = slopeFactor((elev[ib] - elev[ia]) / len);
-  }
+  let prevE = elev ? elevAt(g, a[0], a[1]) : NaN;
   for (let k = 0; k < n; k++) {
     const t = (k + 0.5) / n;
     const x = a[0] + (b[0] - a[0]) * t, y = a[1] + (b[1] - a[1]) * t;
     const c = Math.floor((x - g.x0) / g.cell), r = Math.floor((y - g.y0) / g.cell);
     if (c < 0 || r < 0 || c >= g.W || r >= g.H) return Infinity;
-    const v = cost[r * g.W + c];
+    const i = r * g.W + c;
+    const v = cost[i];
     if (v === Infinity) return Infinity;
-    s += v * step;
+    let f = 1;
+    if (elev) {
+      // pente estimée sur le pas (demi-pas au premier échantillon)
+      const e = elevAt(g, x, y);
+      f = slopeFactor((e - prevE) / (k === 0 ? step / 2 : step));
+      prevE = e;
+    }
+    s += v * step * f;
   }
-  return s * slope;
+  return s;
 }
 
 // Lissage "corde tendue" : on remplace des portions par des segments droits

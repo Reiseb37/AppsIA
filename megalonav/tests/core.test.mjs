@@ -178,3 +178,24 @@ test('OSM : classification et multipolygones', () => {
   const f = osmToFeatures(json, proj);
   assert.equal(f.length, 2);
 });
+
+test('relief : une colline se contourne, le coût de pente est cohérent', async () => {
+  const { slopeFactor } = await import('../js/core/route.js');
+  assert.equal(slopeFactor(-0.05), 1);
+  assert.ok(slopeFactor(0.1) > 1.3 && slopeFactor(-0.25) > 1.5);
+  const g = buildGrid([{ kind: 'area', cls: C.MEADOW, prio: 10, rings: [[[0, 0], [1000, 0], [1000, 1000], [0, 1000]]] }], { minX: 0, minY: 0, maxX: 1000, maxY: 1000 }, 5);
+  g.elev = new Float32Array(g.W * g.H);
+  for (let r = 0; r < g.H; r++) for (let c = 0; c < g.W; c++) {
+    const d = Math.hypot(c * 5 - 500, r * 5 - 500);
+    g.elev[r * g.W + c] = 80 * Math.exp(-(d * d) / (2 * 150 * 150)); // colline de 80 m
+  }
+  const tab = costTable('mixte', DEFAULT_SETTINGS), cost = costGrid(g, tab);
+  const r = routeAStar(g, cost, minOf(tab), [100, 500], [900, 500]);
+  const maxDev = Math.max(...r.pts.map((p) => Math.abs(p[1] - 500)));
+  assert.ok(maxDev > 100, 'contourne la colline : ' + maxDev);
+  const flat = lineCost(g, cost, [100, 500], [900, 500]);
+  let viaPath = 0;
+  for (let i = 1; i < r.pts.length; i++) viaPath += lineCost(g, cost, r.pts[i - 1], r.pts[i]);
+  assert.ok(viaPath < flat, `contour ${viaPath} < tout droit ${flat}`);
+  assert.ok(Math.abs(viaPath - r.costM) / r.costM < 0.1, `estimation ${viaPath} vs A* ${r.costM}`);
+});
