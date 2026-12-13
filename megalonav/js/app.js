@@ -40,7 +40,7 @@ const S = Object.assign(
   loadState() || {}
 );
 S.settings = { ...DEFAULT_SETTINGS, ...S.settings };
-export const VERSION = 'v1.7';
+export const VERSION = 'v1.8';
 document.getElementById('appVer').textContent = VERSION;
 
 // ---------------------------------------------------------------- mise à jour de l'appli
@@ -407,7 +407,7 @@ async function loadImage(file) {
   return { blob, w, h };
 }
 
-$('#filePhoto').addEventListener('change', async (e) => {
+const onPhotoFile = async (e) => {
   const f = e.target.files[0];
   if (!f) return;
   busy('Chargement de la photo…');
@@ -433,7 +433,9 @@ $('#filePhoto').addEventListener('change', async (e) => {
     busy(null);
     e.target.value = '';
   }
-});
+};
+$('#filePhoto').addEventListener('change', onPhotoFile);
+$('#fileGallery').addEventListener('change', onPhotoFile);
 
 function recomputeH() {
   H = Hinv = null;
@@ -615,6 +617,7 @@ function startAlign() {
   }
   $('#tab-calage').classList.add('aligning');
   $('#alignBar').style.display = '';
+  $('#alignNav').style.display = '';
   $('#calBar').style.display = 'none';
   gestureEl.classList.add('on');
   geo.dragging.disable(); geo.touchZoom.disable(); geo.scrollWheelZoom.disable(); geo.doubleClickZoom.disable();
@@ -628,12 +631,13 @@ function startAlign() {
     geo.setView(ll, Math.max(11, Math.min(17, Math.floor(z))), { animate: false });
     overlay && overlay._update();
   }, 50);
-  $('#calInfo').innerHTML = 'Un doigt : déplacer la photo. Deux doigts : tourner et ajuster la taille. Aligne les chemins et routes, puis ✓ Valider. Les boutons tournent d’un quart de tour.';
+  $('#calInfo').innerHTML = 'Un doigt : déplacer la photo. Deux doigts : tourner et ajuster la taille. Aligne les chemins et routes, puis ✓ Valider. Les boutons tournent d’un quart de tour. Pour bouger la carte de fond : ＋ / － et les flèches.';
 }
 
 function endAlign(validate) {
   $('#tab-calage').classList.remove('aligning');
   $('#alignBar').style.display = 'none';
+  $('#alignNav').style.display = 'none';
   $('#calBar').style.display = '';
   gestureEl.classList.remove('on');
   geo.dragging.enable(); geo.touchZoom.enable(); geo.scrollWheelZoom.enable(); geo.doubleClickZoom.enable();
@@ -718,6 +722,15 @@ $('#alRotR').addEventListener('click', () => rotView(-90));
 $('#alFineL').addEventListener('click', () => rotView(2));
 $('#alFineR').addEventListener('click', () => rotView(-2));
 $('#alOk').addEventListener('click', () => endAlign(true));
+// déplacer / zoomer la carte de fond pendant la superposition (les doigts restent pour la photo)
+const navFond = (fn) => () => { fn(); setTimeout(() => overlay && overlay._update(), 300); };
+$('#anIn').addEventListener('click', navFond(() => geo.zoomIn(1)));
+$('#anOut').addEventListener('click', navFond(() => geo.zoomOut(1)));
+const panStep = (dx, dy) => navFond(() => { const sz = geo.getSize(); geo.panBy([dx * sz.x * 0.33, dy * sz.y * 0.33]); });
+$('#anL').addEventListener('click', panStep(-1, 0));
+$('#anR').addEventListener('click', panStep(1, 0));
+$('#anU').addEventListener('click', panStep(0, -1));
+$('#anD').addEventListener('click', panStep(0, 1));
 $('#btnAlign').addEventListener('click', startAlign);
 
 // ---------------------------------------------------------------- 3. BALISES
