@@ -112,19 +112,164 @@ export function detectForbidden(rgba, w, h, opts = {}) {
     for (const c of comps) c.hatch = cnt[c.id] / c.area;
   }
   const minArea = (25 * 25) / (mPerPx * mPerPx); // < 25 m × 25 m : bruit / texte
+  // bord de la photo (table, pliure, bord du papier) : jamais d'interdit
+  const bm = opts.border ?? 0.025;
+  const bx = w * bm, by = h * bm;
+  const atBorder = (c) => c.bbox[0] < bx || c.bbox[1] < by || c.bbox[2] > w - 1 - bx || c.bbox[3] > h - 1 - by;
   for (const c of comps) {
     const bw = (c.bbox[2] - c.bbox[0] + 1) * mPerPx, bh = (c.bbox[3] - c.bbox[1] + 1) * mPerPx;
     // épaisseur moyenne ≈ surface / longueur (longueur ≈ diagonale de la boîte)
     const thickM = (c.area * mPerPx * mPerPx) / Math.max(1, Math.hypot(bw, bh));
     c.sizeM = Math.round(Math.hypot(bw, bh));
     c.thickM = Math.round(thickM);
-    if (c.hatch > 0.3) c.type = F_ZONE;
+    c.border = atBorder(c);
+    // zones : uniquement le quadrillage (2 familles de traits croisés) ; le violet seul (textes, cercles,
+    // numéros, titre, légende) est ignoré sauf s'il forme un long trait fin (voie interdite)
+    if (c.border) c.type = F_OFF;
+    else if (c.hatch > 0.3) c.type = F_ZONE;
     else if (c.area < minArea) c.type = F_OFF;
-    else if (thickM < 35) c.type = F_ROUTE;
-    else c.type = F_ZONE;
+    else if (thickM < 35 && c.sizeM >= 250) c.type = F_ROUTE;
+    else c.type = F_OFF;
     c.auto = c.type;
   }
+  if (opts.chain !== false) chainRoutes(labels, raw1, comps, w, h, mPerPx);
   return { labels, raw1, comps };
+}
+
+/**
+ * Voies interdites ×××× : une suite de petites croix violettes alignées.
+ * On cherche les alignements (transformée de Hough sur les points des petits éléments violets fins),
+ * puis on trace un trait continu de la première à la dernière croix pour que l'itinéraire ne puisse pas
+ * « suivre » la voie en passant entre les croix.
+ */
+export function chainRoutes(labels, raw1, comps, w, h, mPerPx) {
+  const byId = new Map(comps.map((c) => [c.id, c]));
+  const cand = new Set();
+  for (const c of comps) {
+    if (c.border || c.hatch > 0.3) continue;
+    if (c.type === F_ROUTE || (c.sizeM >= 15 && c.sizeM <= 170 && c.thickM < 50)) cand.add(c.id);
+  }
+  if (!cand.size) return [];
+  // points échantillonnés tous les ~8 m
+  const step = Math.max(1, Math.round(8 / mPerPx));
+  const pts = [];
+  for (let y = 0; y < h; y += step) for (let x = 0; x < w; x += step) {
+    const id = labels[y * w + x];
+    if (id && cand.has(id) && raw1[y * w + x]) pts.push([x, y, id]);
+  }
+  if (pts.length < 6 || pts.length > 60000) return [];
+  const NT = 180, dr = Math.max(1, 6 / mPerPx), rmax = Math.hypot(w, h);
+  const NR = Math.ceil((2 * rmax) / dr) + 1;
+  const cs = new Float64Array(NT), sn = new Float64Array(NT);
+  for (let t = 0; t < NT; t++) { cs[t] = Math.cos((t * Math.PI) / NT); sn[t] = Math.sin((t * Math.PI) / NT); }
+  const used = new Uint8Array(pts.length);
+  const gapPx = 110 / mPerPx, minLenPx = 350 / mPerPx;
+  const runs = [];
+  for (let iter = 0; iter < 40; iter++) {
+    const acc = new Uint16Array(NT * NR);
+    for (let i = 0; i < pts.length; i++) {
+      if (used[i]) continue;
+      const [x, y] = pts[i];
+      for (let t = 0; t < NT; t++) acc[t * NR + Math.round((x * cs[t] + y * sn[t] + rmax) / dr)]++;
+    }
+    let best = 0, bi = -1;
+    for (let k = 0; k < acc.length; k++) if (acc[k] > best) { best = acc[k]; bi = k; }
+    if (best < 12) break;
+    const t = Math.floor(bi / NR), rho = (bi % NR) * dr - rmax;
+    // points proches de la droite, triés le long de la droite
+    const on = [];
+    for (let i = 0; i < pts.length; i++) {
+      if (used[i]) continue;
+      const [x, y] = pts[i];
+      if (Math.abs(x * cs[t] + y * sn[t] - rho) <= 1.5 * dr) on.push([-x * sn[t] + y * cs[t], i]);
+    }
+    on.sort((a, b) => a[0] - b[0]);
+    let found = false;
+    for (let a = 0; a < on.length; ) {
+      let b = a;
+      while (b + 1 < on.length && on[b + 1][0] - on[b][0] <= gapPx) b++;
+      const len = on[b][0] - on[a][0];
+      const ids = new Set();
+      for (let k = a; k <= b; k++) ids.add(pts[on[k][1]][2]);
+      // au moins 5 éléments distincts (croix) ou un long trait, sur au moins 350 m
+      if (len >= minLenPx && ids.size >= 5) {
+        // taux de couverture le long de la droite (par tranches de 10 m)
+        const nb = Math.max(1, Math.ceil((len * mPerPx) / 10));
+        const hit = new Uint8Array(nb);
+        for (let k = a; k <= b; k++) hit[Math.min(nb - 1, Math.floor(((on[k][0] - on[a][0]) * mPerPx) / 10))] = 1;
+        let cov = 0;
+        for (const v of hit) cov += v;
+        // forme des éléments : une croix est aussi large que longue, un mot est allongé le long de la ligne
+        const ux = Math.abs(cs[t]), uy = Math.abs(sn[t]);
+        const ratios = [];
+        for (const id of ids) {
+          const c = byId.get(id);
+          if (!c || c.type === F_ROUTE) continue;
+          const bw = c.bbox[2] - c.bbox[0] + 1, bh = c.bbox[3] - c.bbox[1] + 1;
+          // direction de la droite = (-sn, cs) ; la normale = (cs, sn)
+          const along = bw * uy + bh * ux, across = bw * ux + bh * uy;
+          ratios.push(along / Math.max(1, across));
+        }
+        ratios.sort((x, y) => x - y);
+        const shape = ratios.length ? ratios[ratios.length >> 1] : 1;
+        // extrémités projetées sur la droite trouvée
+        const at = (u) => [rho * cs[t] - u * sn[t], rho * sn[t] + u * cs[t]];
+        if (shape <= 1.6 && cov / nb >= 0.28) runs.push({ a: at(on[a][0]), b: at(on[b][0]), ids: [...ids], cov: cov / nb, n: ids.size, lenM: Math.round(len * mPerPx), shape });
+        found = true;
+      }
+      for (let k = a; k <= b; k++) used[on[k][1]] = 1;
+      a = b + 1;
+    }
+    if (!found && best < 20) break;
+  }
+  // doublons (même voie trouvée deux fois) et blocs de texte (lignes parallèles espacées de 30 à 100 m)
+  const geom = (r) => {
+    const dx = r.b[0] - r.a[0], dy = r.b[1] - r.a[1], L = Math.hypot(dx, dy) || 1;
+    return { ux: dx / L, uy: dy / L, L };
+  };
+  for (const r of runs) Object.assign(r, geom(r));
+  runs.sort((p, q) => q.L - p.L);
+  for (let i = 0; i < runs.length; i++) {
+    const A = runs[i];
+    if (A.dup) continue;
+    for (let j = i + 1; j < runs.length; j++) {
+      const B = runs[j];
+      if (B.dup) continue;
+      if (Math.abs(A.ux * B.uy - A.uy * B.ux) > 0.1) continue; // pas parallèles (> ~6°)
+      const proj = (p) => (p[0] - A.a[0]) * A.ux + (p[1] - A.a[1]) * A.uy;
+      const t0 = Math.min(proj(B.a), proj(B.b)), t1 = Math.max(proj(B.a), proj(B.b));
+      const ov = Math.min(A.L, t1) - Math.max(0, t0);
+      if (ov < 0.5 * Math.min(A.L, B.L)) continue;
+      const mx = (B.a[0] + B.b[0]) / 2, my = (B.a[1] + B.b[1]) / 2;
+      const d = Math.abs((mx - A.a[0]) * A.uy - (my - A.a[1]) * A.ux) * mPerPx;
+      if (d < 30) { B.dup = true; A.ids = [...new Set([...A.ids, ...B.ids])]; }
+      else if (d <= 100) { A.text = B.text = true; }
+    }
+  }
+  const kept = runs.filter((r) => !r.dup && !r.text);
+  runs.length = 0;
+  runs.push(...kept);
+  // tracé des voies trouvées : un nouvel élément « route » continu
+  for (const r of runs) {
+    const id = comps.length + 1;
+    if (id >= 65535) break;
+    const n = Math.ceil(Math.hypot(r.b[0] - r.a[0], r.b[1] - r.a[1]));
+    for (let k = 0; k <= n; k++) {
+      const x = Math.round(r.a[0] + ((r.b[0] - r.a[0]) * k) / n), y = Math.round(r.a[1] + ((r.b[1] - r.a[1]) * k) / n);
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const xx = x + dx, yy = y + dy;
+        if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue;
+        const j = yy * w + xx;
+        const old = byId.get(labels[j]);
+        if (!old || old.type !== F_ZONE) labels[j] = id;
+        raw1[j] = 1;
+      }
+    }
+    for (const cid of r.ids) { const c = byId.get(cid); if (c && c.type === F_OFF) c.type = c.auto = F_ROUTE; }
+    const lenM = Math.round(n * mPerPx);
+    comps.push({ id, area: n, raw: n, cx: (r.a[0] + r.b[0]) / 2, cy: (r.a[1] + r.b[1]) / 2, bbox: [Math.min(r.a[0], r.b[0]), Math.min(r.a[1], r.b[1]), Math.max(r.a[0], r.b[0]), Math.max(r.a[1], r.b[1])], sizeM: lenM, thickM: 3, type: F_ROUTE, auto: F_ROUTE, chain: true });
+  }
+  return runs;
 }
 
 /**

@@ -205,8 +205,8 @@ test('interdictions : détection du violet, zone hachurée vs route, exclusion d
   const w = 400, h = 300, rgba = new Uint8ClampedArray(w * h * 4).fill(255);
   const put = (x, y, col) => { const i = (y * w + x) * 4; rgba[i] = col[0]; rgba[i + 1] = col[1]; rgba[i + 2] = col[2]; };
   const MAG = [205, 60, 185];
-  // zone hachurée 100x80 px (traits verticaux tous les 4 px)
-  for (let y = 20; y < 100; y++) for (let x = 20; x < 120; x += 4) put(x, y, MAG);
+  // zone quadrillée 100x80 px (deux familles de traits diagonaux tous les 6 px, comme sur les cartes)
+  for (let y = 20; y < 100; y++) for (let x = 20; x < 120; x++) if ((x + y) % 6 === 0 || (x - y + 600) % 6 === 0) put(x, y, MAG);
   // route interdite : trait de 2 px de large
   for (let x = 150; x < 380; x++) for (let d = 0; d < 2; d++) put(x, 200 + d, MAG);
   // cercle de balise (doit être ignoré)
@@ -276,4 +276,28 @@ test('calage 2 points : similitude avec inversion de l’axe y', async () => {
   const q = applyH(t.H, [77, 88]), r = f([77, 88]);
   assert.ok(Math.hypot(q[0] - r[0], q[1] - r[1]) < 1e-6, JSON.stringify([q, r]));
   assert.ok(similarity);
+});
+
+test('voie interdite ×××× : croix alignées reliées en un trait continu ; bord et textes ignorés', async () => {
+  const { detectForbidden, F_ROUTE, F_ZONE } = await import('../js/core/forbid.js');
+  const w = 600, h = 400, rgba = new Uint8ClampedArray(w * h * 4).fill(255);
+  const put = (x, y, col) => { if (x < 0 || y < 0 || x >= w || y >= h) return; const i = (y * w + x) * 4; rgba[i] = col[0]; rgba[i + 1] = col[1]; rgba[i + 2] = col[2]; };
+  const MAG = [205, 60, 185];
+  // 9 croix de 12 px tous les 25 px (75 m) le long d’une diagonale douce
+  for (let k = 0; k < 9; k++) {
+    const cx = 60 + k * 25, cy = 150 + k * 6;
+    for (let d = -6; d <= 6; d++) for (let e = 0; e < 2; e++) { put(cx + d + e, cy + d, MAG); put(cx + d + e, cy - d, MAG); }
+  }
+  // tache violette collée au bord de la photo
+  for (let y = 0; y < 40; y++) for (let x = 560; x < 600; x++) put(x, y, MAG);
+  const res = detectForbidden(rgba, w, h, { mPerPx: 3 });
+  const chains = res.comps.filter((c) => c.chain);
+  assert.equal(chains.length, 1, JSON.stringify(chains));
+  // la voie est continue entre deux croix (milieu entre la 4e et la 5e)
+  const mx = Math.round(60 + 3.5 * 25), my = Math.round(150 + 3.5 * 6);
+  let hit = false;
+  for (let d = -2; d <= 2; d++) if (res.raw1[(my + d) * w + mx]) hit = true;
+  assert.ok(hit, 'trait continu entre les croix');
+  assert.ok(res.comps.every((c) => !(c.bbox[0] >= 550 && c.type === F_ZONE)), 'bord ignoré');
+  assert.ok(res.comps.some((c) => c.type === F_ROUTE));
 });

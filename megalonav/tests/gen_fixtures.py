@@ -46,9 +46,20 @@ for p in paths: d.line([H(*q) for q in [(p[0][0]+(p[1][0]-p[0][0])*t/50,p[0][1]+
 d.line([H(*q) for q in [(-2000+4000*t/50,250) for t in range(51)]],fill='#3399ff',width=10)
 poly([(100,-300),(300,-300),(300,-150),(100,-150)],'#333333')
 # interdits en violet : zone hachurée + route interdite (sur le chemin y=-1000, de x=-500 à 1500)
-for k in range(0,200):
-    x=ZONE[0]+(ZONE[1]-ZONE[0])*k/200
-    d.line([H(x,ZONE[2]),H(x,ZONE[3])],fill='#c03cb4',width=2) if k%2==0 else None
+# quadrillage diagonal (deux familles de traits croisés tous les 25 m), comme sur les cartes de course
+def clipseg(p0,p1):
+    pts=[(p0[0]+(p1[0]-p0[0])*t/400,p0[1]+(p1[1]-p0[1])*t/400) for t in range(401)]
+    ins=[q for q in pts if ZONE[0]<=q[0]<=ZONE[1] and ZONE[2]<=q[1]<=ZONE[3]]
+    return (ins[0],ins[-1]) if len(ins)>1 else None
+span=(ZONE[1]-ZONE[0])+(ZONE[3]-ZONE[2])
+for sgn in (1,-1):
+    for k in range(int(span/25)+2):
+        c=-span+k*25*2 if False else (ZONE[0]-(ZONE[3]-ZONE[2])-50)+k*25
+        # droite y = sgn*(x - c) + ZONE[2]
+        p0=(c,ZONE[2]) if sgn==1 else (c,ZONE[3]); L=span+100
+        p1=(c+L,ZONE[2]+L) if sgn==1 else (c+L,ZONE[3]-L)
+        sg=clipseg(p0,p1)
+        if sg: d.line([H(*sg[0]),H(*sg[1])],fill='#c03cb4',width=2)
 d.line([H(*q) for q in [(ZONE[0],ZONE[2]),(ZONE[1],ZONE[2]),(ZONE[1],ZONE[3]),(ZONE[0],ZONE[3]),(ZONE[0],ZONE[2])]],fill='#c03cb4',width=4)
 d.line([H(-500+2000*t/50,-1000) for t in range(51)],fill='#c03cb4',width=7)
 for (x,y) in ctl:

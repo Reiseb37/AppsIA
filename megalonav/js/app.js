@@ -39,7 +39,7 @@ const S = Object.assign(
   loadState() || {}
 );
 S.settings = { ...DEFAULT_SETTINGS, ...S.settings };
-export const VERSION = 'v1.4';
+export const VERSION = 'v1.5';
 document.getElementById('appVer').textContent = VERSION;
 let H = null, Hinv = null, proj = null, gridInfo = null, photoURL = null;
 let pendingCal = null, currentLeg = null, gps = null;
@@ -211,6 +211,7 @@ function showTab(name) {
   setTimeout(() => { geo.invalidateSize(); photo.invalidateSize(); }, 0);
   refreshLayers();
   localStorage.setItem('megalonav_tab', name);
+  if (name === 'balises') autoDetect();
 }
 $$('#tabs button').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
 
@@ -799,11 +800,17 @@ function mPerPhotoPx() {
   return distXY(imgToXY(c), imgToXY([c[0] + 10, c[1]])) / 10;
 }
 
-$('#btnDetect').addEventListener('click', async () => {
+$('#btnDetect').addEventListener('click', () => runDetect(false));
+// lancée toute seule à la première ouverture de l'onglet Balises une fois la carte calée
+function autoDetect() {
+  if (!S.photo || !H || forbidAuto || runDetect.running) return;
+  setTimeout(() => runDetect(true), 300);
+}
+async function runDetect(auto) {
   if (!S.photo) return toast('Prends d’abord la photo du plan');
   if (!H) return toast('Cale d’abord la photo (onglet 2)');
-  if (!S.controls.length) toast('Conseil : place d’abord les balises, leurs cercles seront ignorés', 3500);
-  busy('Analyse de la photo : violet et quadrillages (≈ 10 s)…');
+  runDetect.running = true;
+  busy('Lecture automatique des zones et voies interdites (≈ 10 s)…');
   try {
     const blob = await idbGet('photo');
     const bmp = await createImageBitmap(blob);
@@ -835,14 +842,15 @@ $('#btnDetect').addEventListener('click', async () => {
     makeForbidOverlay();
     await applyForbiddenNow();
     const nz = S.forbidComps.filter((c) => c.type === F_ZONE).length, nr = S.forbidComps.filter((c) => c.type === F_ROUTE).length;
-    toast(`${nz} zone(s) et ${nr} trait(s) violet(s) détectés. Vérifie : touche ✎ pour ignorer une fausse détection, ⛔ pour ajouter une zone oubliée.`, 6000);
+    toast(`Interdits lus sur la photo : ${nz} zone(s) et ${nr} voie(s). En rouge sur la photo ; touche ✎ puis l’élément pour corriger une erreur.`, 6000);
   } catch (err) {
     toast('Erreur d’analyse : ' + err.message, 5000);
   } finally {
+    runDetect.running = false;
     busy(null);
     refreshLayers();
   }
-});
+}
 
 function makeForbidOverlay() {
   if (forbidOverlay) { photo.removeLayer(forbidOverlay); forbidOverlay = null; }
