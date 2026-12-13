@@ -30,6 +30,8 @@ const S = Object.assign(
     race: { startTime: null, visited: [], target: null },
     forbidComps: [], // composantes violettes détectées [{id,type,auto,cx,cy,sizeM}]
     forbidManual: [], // [{id, kind:'poly'|'line', type, img:[[x,y]...]}]
+    sheets: [], // feuilles inactives (A3, A5…) : {id,name,photo,cal,forbidComps,forbidManual}
+    sheetId: '1',
     mode: 'mixte',
     opacity: 0.75,
     view: null,
@@ -37,9 +39,11 @@ const S = Object.assign(
   loadState() || {}
 );
 S.settings = { ...DEFAULT_SETTINGS, ...S.settings };
+export const VERSION = 'v1.4';
+document.getElementById('appVer').textContent = VERSION;
 let H = null, Hinv = null, proj = null, gridInfo = null, photoURL = null;
 let pendingCal = null, currentLeg = null, gps = null;
-const save = () => saveState(S);
+const save = () => { syncGeo(); saveState(S); };
 
 // ---------------------------------------------------------------- utilitaires UI
 function toast(msg, ms = 2500) {
@@ -139,6 +143,50 @@ function imgToGeo(p) {
 const imgToXY = (p) => applyH(H, p);
 const llToXY = (ll) => proj.toXY(ll.lat, ll.lng);
 const xyToLL = (xy) => proj.toLatLon(xy[0], xy[1]);
+
+// ---------------------------------------------------------------- feuilles multiples
+// Balises, départ et arrivée gardent la feuille où ils ont été posés (img) et leur position terrain (geo).
+const SH = () => S.sheetId || '1';
+const onSheet = (c) => !c.sheet || c.sheet === SH();
+function cXY(c) {
+  if (!c) return null;
+  if (onSheet(c) && H) return imgToXY(c.img);
+  return c.geo && proj ? proj.toXY(c.geo[0], c.geo[1]) : null;
+}
+function cLL(c) {
+  const xy = cXY(c);
+  if (!xy) return null;
+  const [a, b] = xyToLL(xy);
+  return L.latLng(a, b);
+}
+function cImg(c) {
+  if (!c) return null;
+  if (onSheet(c)) return c.img;
+  if (c.geo && Hinv && proj) {
+    const p = applyH(Hinv, proj.toXY(c.geo[0], c.geo[1]));
+    if (S.photo && p[0] > -50 && p[1] > -50 && p[0] < S.photo.w + 50 && p[1] < S.photo.h + 50) return p;
+  }
+  return null;
+}
+function syncGeo() {
+  if (!H || !proj) return;
+  for (const c of [...S.controls, S.start, S.finish]) {
+    if (!c || !onSheet(c)) continue;
+    c.sheet = SH();
+    const g = imgToGeo(c.img);
+    c.geo = [g.lat, g.lng];
+  }
+}
+// balises du parcours sans doublon (même numéro posé sur deux feuilles)
+function PC() {
+  const seen = new Map();
+  for (const c of S.controls) {
+    const k = c.num || c.id;
+    const prev = seen.get(k);
+    if (!prev || (onSheet(c) && !onSheet(prev))) seen.set(k, c);
+  }
+  return S.controls.filter((c) => seen.get(c.num || c.id) === c);
+}
 
 function ensureProj() {
   if (!S.origin) {
@@ -330,16 +378,19 @@ $('#filePhoto').addEventListener('change', async (e) => {
   try {
     const { blob, w, h } = await loadImage(f);
     await idbSet('photo', blob);
-    const hadData = S.cal.length || S.controls.length;
+    const hadData = S.cal.length || S.controls.some(onSheet);
     S.photo = { w, h };
-    S.cal = []; S.controls = []; S.start = null; S.finish = null; S.plan = null;
+    S.cal = []; S.plan = null;
+    S.controls = S.controls.filter((c) => !onSheet(c));
+    if (S.start && onSheet(S.start)) S.start = null;
+    if (S.finish && onSheet(S.finish)) S.finish = null;
     S.forbidComps = []; S.forbidManual = []; forbidAuto = null; makeForbidOverlay();
     await idbSet('forbidAuto', null);
     H = Hinv = null;
     save();
     await setPhotoBlob(blob, w, h);
     refreshLayers();
-    toast(hadData ? 'Nouvelle photo : calage et balises remis à zéro' : 'Photo chargée');
+    toast(hadData ? 'Nouvelle photo : calage et balises de cette feuille remis à zéro' : 'Photo chargée');
   } catch (err) {
     toast('Photo illisible : ' + err.message, 5000);
   } finally {
@@ -446,9 +497,10 @@ $('#btnHere').addEventListener('click', () => {
   if (!S.photo) return toast('Prends d’abord la photo du plan');
   if (!gps) return toast('Pas encore de position GPS');
   if (gps.acc > 25) toast(`GPS peu précis (±${Math.round(gps.acc)} m)`);
-  const img = pendingCal || (S.start ? S.start.img : null) || llToImg(photo.getCenter());
+  const st = S.start && onSheet(S.start) ? S.start.img : null;
+  const img = pendingCal || st || llToImg(photo.getCenter());
   addCalPair(img, L.latLng(gps.lat, gps.lon));
-  toast('Point GPS ajouté sur ' + (pendingCal ? 'le point visé' : S.start ? 'le triangle de départ' : 'le centre du viseur'));
+  toast('Point GPS ajouté sur ' + (pendingCal ? 'le point visé' : st ? 'le triangle de départ' : 'le centre du viseur'));
 });
 
 // La carte suit la photo (même centre, même échelle) dès qu'un calage existe
@@ -519,7 +571,7 @@ function startAlign() {
     const s = 4200 / Math.max(S.photo.w, S.photo.h);
     const at = gps ? proj.toXY(gps.lat, gps.lon) : llToXY(geo.getCenter());
     sim = { tx: at[0], ty: at[1], s, th: 0, cx, cy };
-    if (gps && S.start) {
+    if (gps && S.start && onSheet(S.start)) {
       // le triangle de départ sous la position GPS
       const p = [S.start.img[0] - cx, S.start.img[1] - cy];
       sim.tx = at[0] - s * p[0]; sim.ty = at[1] + s * p[1];
@@ -647,10 +699,10 @@ $$('#ctlTools button, #forbidTools button[data-tool]').forEach((b) =>
 const nextNum = () => Math.max(30, ...S.controls.map((c) => c.num || 0)) + 1;
 function addControlAt(img) {
   if (tool === 'pan') return;
-  if (tool === 'start') S.start = { img };
-  else if (tool === 'finish') S.finish = { img };
+  if (tool === 'start') S.start = { img, sheet: SH() };
+  else if (tool === 'finish') S.finish = { img, sheet: SH() };
   else {
-    const c = { id: 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), num: nextNum(), score: tool === 'c5' ? 5 : 1, img };
+    const c = { id: 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), num: nextNum(), score: tool === 'c5' ? 5 : 1, img, sheet: SH() };
     S.controls.push(c);
     openEdit(c);
   }
@@ -693,32 +745,36 @@ const finishIcon = L.divIcon({ className: '', html: '<div class="mk mk-finish"><
 function drawCtlImg() {
   drawForbidImg();
   const draggable = currentTab === 'balises' && !tool.startsWith('f');
-  for (const c of S.controls) {
-    const m = L.marker(imgToLL(c.img), { icon: ctlIcon(c), draggable }).addTo(ctlImgLayer);
+  // balises de cette feuille, et celles des autres feuilles projetées dessus (en pâle)
+  const moveTo = (c, m) => { c.img = llToImg(m.getLatLng()); c.sheet = SH(); S.plan = null; save(); refreshLayers(); };
+  for (const c of PC()) {
+    const p = cImg(c);
+    if (!p) continue;
+    const m = L.marker(imgToLL(p), { icon: ctlIcon(c, onSheet(c) ? '' : ' other'), draggable }).addTo(ctlImgLayer);
     m.on('click', () => currentTab === 'balises' && openEdit(c));
-    m.on('dragend', () => { c.img = llToImg(m.getLatLng()); S.plan = null; save(); });
+    m.on('dragend', () => moveTo(c, m));
   }
-  if (S.start) {
-    const m = L.marker(imgToLL(S.start.img), { icon: startIcon, draggable }).addTo(ctlImgLayer);
-    m.on('dragend', () => { S.start.img = llToImg(m.getLatLng()); save(); });
-  }
-  if (S.finish) {
-    const m = L.marker(imgToLL(S.finish.img), { icon: finishIcon, draggable }).addTo(ctlImgLayer);
-    m.on('dragend', () => { S.finish.img = llToImg(m.getLatLng()); save(); });
+  for (const [o, icon] of [[S.start, startIcon], [S.finish, finishIcon]]) {
+    const p = cImg(o);
+    if (!p) continue;
+    const m = L.marker(imgToLL(p), { icon, draggable, opacity: onSheet(o) ? 1 : 0.55 }).addTo(ctlImgLayer);
+    m.on('dragend', () => moveTo(o, m));
   }
 }
 
 function drawCtlGeo() {
   ctlGeoLayer.clearLayers();
-  if (!H || !(currentTab === 'plan' || currentTab === 'course' || currentTab === 'calage')) return;
+  if (!proj || !(currentTab === 'plan' || currentTab === 'course' || currentTab === 'calage')) return;
   const inPlan = new Set(S.plan ? S.plan.order : []);
   const visited = new Set(S.race.visited);
-  for (const c of S.controls) {
+  for (const c of PC()) {
+    const ll = cLL(c);
+    if (!ll) continue;
     let extra = '';
     if (visited.has(c.id)) extra += ' done';
     if (S.plan && !inPlan.has(c.id)) extra += ' skip';
     if (c.id === S.race.target && currentTab === 'course') extra += ' next';
-    const m = L.marker(imgToGeo(c.img), { icon: ctlIcon(c, extra) }).addTo(ctlGeoLayer);
+    const m = L.marker(ll, { icon: ctlIcon(c, extra) }).addTo(ctlGeoLayer);
     m.on('click', () => {
       if (currentTab !== 'course') return;
       S.race.target = c.id;
@@ -727,8 +783,8 @@ function drawCtlGeo() {
       refreshLayers();
     });
   }
-  if (S.start) L.marker(imgToGeo(S.start.img), { icon: startIcon, interactive: false }).addTo(ctlGeoLayer);
-  if (S.finish) L.marker(imgToGeo(S.finish.img), { icon: finishIcon, interactive: false }).addTo(ctlGeoLayer);
+  if (cLL(S.start)) L.marker(cLL(S.start), { icon: startIcon, interactive: false }).addTo(ctlGeoLayer);
+  if (cLL(S.finish)) L.marker(cLL(S.finish), { icon: finishIcon, interactive: false }).addTo(ctlGeoLayer);
 }
 
 
@@ -761,12 +817,12 @@ $('#btnDetect').addEventListener('click', async () => {
     const rgba = ctx.getImageData(0, 0, w, h).data;
     const mPerPx = mPerPhotoPx() / scale;
     const exclude = [
-      ...S.controls.map((c) => ({ x: c.img[0] * scale, y: c.img[1] * scale, rM: 45 })),
-      ...[S.start, S.finish].filter(Boolean).map((c) => ({ x: c.img[0] * scale, y: c.img[1] * scale, rM: 55 })),
+      ...S.controls.map(cImg).filter(Boolean).map((p) => ({ x: p[0] * scale, y: p[1] * scale, rM: 45 })),
+      ...[S.start, S.finish].map(cImg).filter(Boolean).map((p) => ({ x: p[0] * scale, y: p[1] * scale, rM: 55 })),
     ];
     const res = detectForbidden(rgba, w, h, { mPerPx, exclude });
     // numéros de balises et petits textes violets près des postes : ignorés
-    const ctlXY = S.controls.map((c) => [c.img[0] * scale, c.img[1] * scale]);
+    const ctlXY = S.controls.map(cImg).filter(Boolean).map((p) => [p[0] * scale, p[1] * scale]);
     for (const c of res.comps) {
       if (c.type === F_OFF) continue;
       const near = ctlXY.some((p) => Math.hypot(p[0] - c.cx, p[1] - c.cy) * mPerPx < 120);
@@ -905,8 +961,9 @@ function toggleForbidAt(p) {
 
 let forbidTimer = null;
 function applyForbiddenSoon() { clearTimeout(forbidTimer); forbidTimer = setTimeout(applyForbiddenNow, 600); }
-async function applyForbiddenNow() {
-  if (!gridInfo || !H) return;
+// interdits de la feuille active, prêts pour le calcul (coordonnées terrain)
+function bakeForbid() {
+  if (!H) return null;
   let auto = null;
   if (forbidAuto) {
     const types = new Uint8Array(65536);
@@ -915,10 +972,18 @@ async function applyForbiddenNow() {
   }
   const manual = S.forbidManual.map((m) => ({ type: m.type, kind: m.kind, xy: m.img.map(imgToXY) }));
   manual.sort((a, b) => (a.kind === 'pass') - (b.kind === 'pass'));
-  if (!auto && !manual.length && !gridInfo.forbidApplied) return;
+  if (!auto && !manual.length) return null;
+  return { auto, Hinv, manual };
+}
+const baked = {}; // interdits des autres feuilles
+
+async function applyForbiddenNow() {
+  if (!gridInfo) return;
+  const sheets = [bakeForbid(), ...Object.entries(baked).filter(([id]) => id !== SH()).map(([, b]) => b)].filter(Boolean);
+  if (!sheets.length && !gridInfo.forbidApplied) return;
   try {
     // Hinv : local XY -> px photo
-    const r = await call('forbid', { auto, Hinv, manual });
+    const r = await call('forbid', { sheets });
     gridInfo.cls = r.cls;
     gridInfo.forbidApplied = true;
     gridInfo.forbid = r;
@@ -930,8 +995,86 @@ async function applyForbiddenNow() {
   }
 }
 
+// ---------------------------------------------------------------- 3c. FEUILLES (A3, A5…)
+function sheetList() {
+  S.sheets = S.sheets || [];
+  if (!S.sheets.some((e) => e.id === SH())) S.sheets.push({ id: SH(), name: 'Carte ' + (S.sheets.length + 1) });
+  return S.sheets;
+}
+function renderSheets() {
+  const list = sheetList();
+  for (const sel of $$('.selSheet')) {
+    sel.innerHTML = list.map((e) => `<option value="${e.id}"${e.id === SH() ? ' selected' : ''}>${e.name}${e.photo ? '' : ' (sans photo)'}</option>`).join('');
+  }
+  $$('.sheetBar').forEach((b) => b.classList.toggle('multi', list.length > 1));
+}
+async function stashActive() {
+  const e = sheetList().find((x) => x.id === SH());
+  for (const c of [...S.controls, S.start, S.finish]) if (c && !c.sheet) c.sheet = SH();
+  syncGeo();
+  Object.assign(e, { photo: S.photo, cal: S.cal, forbidComps: S.forbidComps, forbidManual: S.forbidManual });
+  await idbSet('photo:' + e.id, (await idbGet('photo')) || null);
+  await idbSet('forbidAuto:' + e.id, forbidAuto);
+  baked[e.id] = bakeForbid();
+  await idbSet('forbidBaked:' + e.id, baked[e.id]);
+}
+async function activateSheet(id) {
+  const e = sheetList().find((x) => x.id === id) || { id };
+  S.sheetId = id;
+  S.photo = e.photo || null; S.cal = e.cal || []; S.forbidComps = e.forbidComps || []; S.forbidManual = e.forbidManual || [];
+  const blob = (await idbGet('photo:' + id)) || null;
+  await idbSet('photo', blob);
+  forbidAuto = (await idbGet('forbidAuto:' + id)) || null;
+  await idbSet('forbidAuto', forbidAuto);
+  delete baked[id];
+  pendingCal = null;
+  if (blob && S.photo) await setPhotoBlob(blob, S.photo.w, S.photo.h);
+  else {
+    if (photoLayer) { photo.removeLayer(photoLayer); photoLayer = null; }
+    if (overlay && geo.hasLayer(overlay)) geo.removeLayer(overlay);
+    overlay = null;
+  }
+  recomputeH();
+  makeForbidOverlay();
+  save();
+  renderSheets();
+  refreshLayers();
+  updateInfos();
+  applyForbiddenNow();
+}
+async function switchSheet(id) {
+  if (id === SH()) return;
+  busy('Changement de carte…');
+  try { await stashActive(); await activateSheet(id); } finally { busy(null); }
+  const e = S.sheets.find((x) => x.id === id);
+  toast(e.photo ? `${e.name} : ses balises et celles des autres cartes sont affichées` : `${e.name} : prends sa photo puis cale-la`, 3500);
+}
+$$('.selSheet').forEach((sel) => sel.addEventListener('change', (ev) => switchSheet(ev.target.value)));
+$$('.btnSheetAdd').forEach((b) => b.addEventListener('click', async () => {
+  const list = sheetList();
+  const id = String(Math.max(0, ...list.map((e) => parseInt(e.id, 10) || 0)) + 1);
+  list.push({ id, name: 'Carte ' + (list.length + 1) });
+  await switchSheet(id);
+}));
+$$('.btnSheetDel').forEach((b) => b.addEventListener('click', async () => {
+  const list = sheetList();
+  if (list.length < 2) return toast('Il n’y a qu’une carte');
+  const id = SH();
+  const other = list.find((e) => e.id !== id).id;
+  busy('Suppression de la carte…');
+  try {
+    await stashActive();
+    S.sheets = list.filter((e) => e.id !== id);
+    delete baked[id];
+    for (const k of ['photo:', 'forbidAuto:', 'forbidBaked:']) await idbSet(k + id, null);
+    // les balises posées sur cette carte restent (elles gardent leur position terrain)
+    await activateSheet(other);
+  } finally { busy(null); }
+  toast('Carte retirée ; ses balises calées sont gardées');
+}));
+
 // ---------------------------------------------------------------- 4. PLAN
-const finishImg = () => (S.finish || S.start).img;
+const finishNode = () => S.finish || S.start;
 
 function bindSettings() {
   const map = [['#setDuration', 'duration', S], ['#setMargin', 'margin', S], ['#setPace', 'pace', S.settings], ['#setCtl', 'controlTime', S.settings], ['#setNight', 'night', S.settings]];
@@ -951,23 +1094,26 @@ function bindSettings() {
 
 function checkReady(needStart = true) {
   if (!gridInfo) { toast('Télécharge d’abord la zone (onglet 1)'); return false; }
-  if (!H) { toast('Cale d’abord la photo (onglet 2, 4 points)'); return false; }
-  if (needStart && !S.start) { toast('Place le départ (onglet 3)'); return false; }
-  if (!S.controls.length) { toast('Place les balises (onglet 3)'); return false; }
+  if (!proj || (!H && !S.controls.some((c) => c.geo))) { toast('Cale d’abord la photo (onglet 2)'); return false; }
+  if (needStart && !cXY(S.start)) { toast('Place le départ (onglet 3)'); return false; }
+  if (!PC().length) { toast('Place les balises (onglet 3)'); return false; }
+  const lost = PC().filter((c) => !cXY(c));
+  if (lost.length) { toast(`Balises ${lost.map((c) => c.num).join(', ')} : leur feuille n’est pas calée`, 4000); return false; }
   return true;
 }
 
 // Nœuds : 0 = départ, 1 = arrivée, 2.. = balises
 async function computeMatrix() {
-  const pts = [imgToXY(S.start.img), imgToXY(finishImg()), ...S.controls.map((c) => imgToXY(c.img))];
-  const isControl = [false, false, ...S.controls.map(() => true)];
+  const ctl = PC();
+  const pts = [cXY(S.start), cXY(finishNode()), ...ctl.map(cXY)];
+  const isControl = [false, false, ...ctl.map(() => true)];
   const T = await call('matrix', { points: pts, isControl, settings: S.settings, mode: 'mixte' }, (p) => busy(`Calcul des temps entre balises… ${Math.round(p * 100)} %`));
-  return { nodes: ['start', 'finish', ...S.controls.map((c) => c.id)], T };
+  return { nodes: ['start', 'finish', ...ctl.map((c) => c.id)], T };
 }
 
 async function routeLegs(order, fromXY) {
   // order : ids de balises ; départ = fromXY (ou départ), arrivée = arrivée
-  const seq = [fromXY || imgToXY(S.start.img), ...order.map((id) => imgToXY(S.controls.find((c) => c.id === id).img)), imgToXY(finishImg())];
+  const seq = [fromXY || cXY(S.start), ...order.map((id) => cXY(S.controls.find((c) => c.id === id))), cXY(finishNode())];
   const legs = [];
   for (let k = 1; k < seq.length; k++) {
     busy(`Tracé des itinéraires ${k} / ${seq.length - 1}…`);
@@ -1038,8 +1184,8 @@ function renderPlanList() {
   const li = document.createElement('li');
   li.textContent = `Arrivée · ${fmtM(last ? last.len : 0)} · total ${fmtMin(cum)}`;
   ol.appendChild(li);
-  const skipped = S.controls.filter((c) => !S.plan.order.includes(c.id) && !visited.has(c.id));
-  const total = S.controls.reduce((a, c) => a + c.score, 0);
+  const skipped = PC().filter((c) => !S.plan.order.includes(c.id) && !visited.has(c.id));
+  const total = PC().reduce((a, c) => a + c.score, 0);
   const dist = S.plan.legs.reduce((a, l) => a + l.len, 0);
   $('#planInfo').innerHTML = `<b>${S.plan.score} / ${total} pts</b> · ${S.plan.order.length} balises · ${fmtM(dist)} · estimé <b>${fmtMin(S.plan.time)}</b> (budget ${S.duration - S.margin} min)` +
     (skipped.length ? `<br>Laissées : ${skipped.map((c) => c.num + (c.score === 5 ? '★' : '')).join(', ')}` : '');
@@ -1065,8 +1211,8 @@ function currentXY() {
   // sans GPS : dernière balise pointée, sinon départ
   const last = S.race.visited[S.race.visited.length - 1];
   const c = last && S.controls.find((x) => x.id === last);
-  if (c) return imgToXY(c.img);
-  return S.start ? imgToXY(S.start.img) : null;
+  if (c) return cXY(c);
+  return cXY(S.start);
 }
 
 function targetCtl() {
@@ -1081,7 +1227,7 @@ $('#btnGo').addEventListener('click', async () => {
   if (!from) return toast('Pas de position GPS');
   try {
     busy('Calcul de l’itinéraire…');
-    const r = await call('route', { mode: S.mode, from, to: imgToXY(t.img), settings: S.settings });
+    const r = await call('route', { mode: S.mode, from, to: cXY(t), settings: S.settings });
     currentLeg = { target: t.id, mode: S.mode, pts: r.pts.map(xyToLL), min: r.minutes, len: r.lengthM, blocked: r.blocked };
     refreshLayers();
     if (r.blocked) toast('Attention : la ligne droite traverse un obstacle (eau, bâtiment…)', 4000);
@@ -1120,9 +1266,10 @@ $('#btnReplan').addEventListener('click', async () => {
     }
     const { nodes } = S.plan;
     // nouvelle matrice : nœud 0 = position actuelle (remplace le départ)
-    const pts = [from, imgToXY(finishImg()), ...S.controls.map((c) => imgToXY(c.img))];
-    const T0 = await call('matrix', { points: pts, isControl: [false, false, ...S.controls.map(() => true)], settings: S.settings, mode: 'mixte' }, (p) => busy(`Temps entre balises… ${Math.round(p * 100)} %`));
-    const ids = ['pos', 'finish', ...S.controls.map((c) => c.id)];
+    const ctl = PC();
+    const pts = [from, cXY(finishNode()), ...ctl.map(cXY)];
+    const T0 = await call('matrix', { points: pts, isControl: [false, false, ...ctl.map(() => true)], settings: S.settings, mode: 'mixte' }, (p) => busy(`Temps entre balises… ${Math.round(p * 100)} %`));
+    const ids = ['pos', 'finish', ...ctl.map((c) => c.id)];
     const scores = ids.map((id) => S.controls.find((c) => c.id === id)?.score || 0);
     const visitedIdx = ids.map((id, i) => (S.race.visited.includes(id) ? i : -1)).filter((i) => i >= 0);
     const budget = S.duration - S.margin - elapsedMin();
@@ -1157,7 +1304,7 @@ const denseLL = (pts) => densify(pts.map(llToXYarr), 15).map(xyToLL);
 $('#btnGpxLeg').addEventListener('click', () => {
   if (!currentLeg) return toast('Calcule d’abord un itinéraire');
   const t = S.controls.find((c) => c.id === currentLeg.target);
-  const ll = imgToGeo(t.img);
+  const ll = cLL(t);
   const name = `Vers ${t.num} (${currentLeg.mode})`;
   download(`balise-${t.num}-${currentLeg.mode}.gpx`, buildGPX(name, [{ name, pts: denseLL(currentLeg.pts) }], [{ name: `${t.num} (${t.score} pt)`, lat: ll.lat, lon: ll.lng }]));
 });
@@ -1168,10 +1315,10 @@ $('#btnGpxPlan').addEventListener('click', () => {
   for (const l of S.plan.legs) for (const p of l.pts) all.push(p);
   const wpts = S.plan.order.map((id, i) => {
     const c = S.controls.find((x) => x.id === id);
-    const ll = imgToGeo(c.img);
+    const ll = cLL(c);
     return { name: `${String(i + 1).padStart(2, '0')}-${c.num}${c.score === 5 ? '*' : ''}`, lat: ll.lat, lon: ll.lng, desc: `${c.score} pt` };
   });
-  const f = imgToGeo(finishImg());
+  const f = cLL(finishNode());
   wpts.push({ name: 'Arrivee', lat: f.lat, lon: f.lng });
   download('megalonight-circuit.gpx', buildGPX('Megalonight circuit', [{ name: 'Circuit', pts: denseLL(all) }], wpts));
 });
@@ -1227,7 +1374,7 @@ function updateHud() {
   const t = targetCtl();
   if (!t || !H) { $('#hudTarget').textContent = S.plan ? 'Plus de balise prévue : direction arrivée' : 'Choisis une balise (touche-la sur la carte)'; $('#hudLeg').textContent = ''; return; }
   const from = currentXY();
-  const to = imgToXY(t.img);
+  const to = cXY(t);
   let txt = `→ ${t.num} (${t.score} pt${t.score > 1 ? 's' : ''})`;
   if (from) txt += ` · ${fmtM(distXY(from, to))} · Az ${Math.round(bearingXY(from, to))}°`;
   $('#hudTarget').textContent = txt;
@@ -1254,9 +1401,9 @@ function updateInfos() {
     $('#calInfo').innerHTML = txt;
   }
   // balises
-  const pts = S.controls.reduce((a, c) => a + c.score, 0);
-  const n5 = S.controls.filter((c) => c.score === 5).length;
-  $('#ctlInfo').innerHTML = `${S.controls.length} balises (${n5} à 5 pts) = <b>${pts} pts</b> · départ ${S.start ? '✓' : '✕'} · arrivée ${S.finish ? '✓' : '= départ'}`;
+  const pts = PC().reduce((a, c) => a + c.score, 0);
+  const n5 = PC().filter((c) => c.score === 5).length;
+  $('#ctlInfo').innerHTML = `${PC().length} balises (${n5} à 5 pts) = <b>${pts} pts</b> · départ ${S.start ? '✓' : '✕'} · arrivée ${S.finish ? '✓' : '= départ'}`;
   const nz = S.forbidComps.filter((c) => c.type === F_ZONE).length + S.forbidManual.filter((m) => m.type === F_ZONE).length;
   const nr = S.forbidComps.filter((c) => c.type === F_ROUTE).length + S.forbidManual.filter((m) => m.type === F_ROUTE).length;
   $('#forbidInfo').innerHTML = nz + nr
@@ -1278,6 +1425,11 @@ setInterval(() => {
 (async function init() {
   bindSettings();
   if (S.origin) proj = makeProjection(S.origin.lat0, S.origin.lon0);
+  renderSheets();
+  for (const e of S.sheets) {
+    if (e.id === SH()) continue;
+    try { baked[e.id] = (await idbGet('forbidBaked:' + e.id)) || null; } catch { /* rien */ }
+  }
   try {
     const blob = await idbGet('photo');
     if (blob && S.photo) await setPhotoBlob(blob, S.photo.w, S.photo.h);
@@ -1293,7 +1445,17 @@ setInterval(() => {
       await applyForbiddenNow();
     }
   } catch (e) { toast('Erreur grille : ' + e.message); } finally { busy(null); }
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator) {
+    // Mise à jour automatique : on vérifie à chaque ouverture et on recharge dès qu'une nouvelle version prend la main.
+    const hadCtl = !!navigator.serviceWorker.controller;
+    let reloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadCtl || reloaded) return;
+      reloaded = true;
+      location.reload();
+    });
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((r) => r.update()).catch(() => {});
+  }
 })();
 
 // Exposé pour les tests automatiques

@@ -12,7 +12,7 @@
 </head>
 <body>
   <header>
-    <span class="brand">Megalo-Nav</span>
+    <span class="brand">Megalo-Nav <small id="appVer" class="ver"></small></span>
     <span id="chrono" class="chrono">3:00:00</span>
     <span id="gpsInfo" class="gps">GPS —</span>
   </header>
@@ -46,6 +46,7 @@
           <button id="alFineR">↻ 2°</button>
           <button id="alOk" class="primary">✓ Valider</button>
         </div>
+        <div class="row sheetBar"><select class="selSheet" aria-label="Carte"></select><button class="btnSheetAdd">＋ Carte</button><button class="btnSheetDel">✕</button></div>
         <div class="row" id="calBar">
           <label class="file primary">📷 Photo<input type="file" id="filePhoto" accept="image/*" capture="environment"></label>
           <button id="btnAlign" class="primary">🖐 Superposer</button>
@@ -66,6 +67,7 @@
     <section id="tab-balises" class="tab">
       <div class="slot photo"></div>
       <div class="panel compact">
+        <div class="row sheetBar mini"><select class="selSheet" aria-label="Carte"></select></div>
         <div class="row tools" id="ctlTools">
           <button data-tool="start">▲ Départ</button>
           <button data-tool="c1" class="sel">○ 1 pt</button>

@@ -1,5 +1,5 @@
 // Service worker : appli hors ligne + cache des tuiles de carte.
-const SHELL = 'shell-v6';
+const SHELL = 'shell-v7';
 const TILES = 'tiles-v1';
 const FILES = [
   './', 'index.html', 'css/app.css', 'manifest.webmanifest',
@@ -35,7 +35,7 @@ self.addEventListener('fetch', (e) => {
   }
   if (url.origin === self.location.origin) {
     // appli : réseau d'abord (mises à jour), cache si hors ligne
-    e.respondWith(fetch(e.request).then((r) => {
+    e.respondWith(fetch(e.request, { cache: 'no-store' }).then((r) => {
       if (r.ok) { const cl = r.clone(); caches.open(SHELL).then((c) => c.put(e.request, cl)); }
       return r;
     }).catch(() => caches.match(e.request, { ignoreSearch: true })));

@@ -47,10 +47,12 @@ const handlers = {
   },
 
   // Interdictions de la carte de course (auto + manuelles) appliquées sur la grille de base
-  forbid({ auto, Hinv, manual }) {
+  forbid({ auto, Hinv, manual, sheets }) {
     if (!grid) throw new Error('Zone non chargée');
     grid.cls.set(baseCls);
-    applyForbidden(grid, auto, Hinv, manual);
+    // plusieurs feuilles (A3 + A5…) : on applique les interdits de chacune
+    const list = sheets || [{ auto, Hinv, manual }];
+    for (const sh of list) applyForbidden(grid, sh.auto, sh.Hinv, sh.manual || []);
     coarse = downsample(grid, 2);
     cache.clear();
     let nz = 0, nr = 0;
