@@ -77,3 +77,9 @@ nav button.active { color: var(--accent); font-weight: 700; box-shadow: inset 0 
 .crosshair::before { left: 21px; top: 0; width: 2px; height: 44px; }
 .crosshair::after { top: 21px; left: 0; height: 2px; width: 44px; }
 #tab-calage .row button, #tab-calage .row .file { padding: 9px 6px; font-size: 14px; }
+
+#tab-calage.aligning .slot.photo { display: none; }
+#tab-calage.aligning .slot.geo { flex: 1 1 100%; }
+#tab-calage.aligning .crosshair { display: none; }
+.gesture { position: absolute; inset: 0; z-index: 650; touch-action: none; display: none; }
+.gesture.on { display: block; }

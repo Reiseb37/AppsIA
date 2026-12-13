@@ -39,9 +39,17 @@
       <div class="slot photo half"><div class="crosshair"></div></div>
       <div class="slot geo half"><div class="crosshair"></div></div>
       <div class="panel compact">
-        <div class="row">
+        <div class="row" id="alignBar" style="display:none">
+          <button id="alRotL">↺ 90°</button>
+          <button id="alRotR">↻ 90°</button>
+          <button id="alFineL">↺ 2°</button>
+          <button id="alFineR">↻ 2°</button>
+          <button id="alOk" class="primary">✓ Valider</button>
+        </div>
+        <div class="row" id="calBar">
           <label class="file primary">📷 Photo<input type="file" id="filePhoto" accept="image/*" capture="environment"></label>
-          <button id="btnAim" class="primary">🎯 Viser</button>
+          <button id="btnAlign" class="primary">🖐 Superposer</button>
+          <button id="btnAim">🎯 Viser</button>
           <button id="btnHere">📡 Je suis ici</button>
           <button id="btnCalUndo">↶</button>
           <button id="btnCalClear">🗑</button>

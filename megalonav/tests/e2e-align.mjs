@@ -1,0 +1,38 @@
+import { chromium } from 'playwright-core';
+import fs from 'fs';
+const pairs = JSON.parse(fs.readFileSync('/home/user/megalonav/tests/fixtures/pairs.json'));
+const osm = fs.readFileSync('/home/user/megalonav/tests/fixtures/osm.json');
+const tile = fs.readFileSync('/home/user/megalonav/icons/icon-192.png');
+const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox'] });
+const ctx = await browser.newContext({ viewport: { width: 412, height: 860 }, geolocation: { latitude: pairs.cal[0].ll[0], longitude: pairs.cal[0].ll[1] }, permissions: ['geolocation'] });
+const page = await ctx.newPage(); const errors = [];
+page.on('pageerror', (e) => errors.push(e.message));
+await ctx.route(/data\.geopf\.fr|tile\.openstreetmap\.org/, (r) => r.fulfill({ status: 200, contentType: 'image/png', body: tile }));
+await ctx.route(/overpass|interpreter/, (r) => r.fulfill({ status: 200, contentType: 'application/json', body: osm }));
+await page.goto('http://localhost:8080/');
+await page.waitForFunction(() => window.__mn);
+await page.evaluate(() => window.__mn.geo.setView([47.2525, 0.395], 13));
+await page.click('#btnZone');
+await page.waitForFunction(() => window.__mn.gridInfo, null, { timeout: 30000 });
+await page.click('[data-tab=calage]');
+await page.setInputFiles('#filePhoto', '/home/user/megalonav/tests/fixtures/photo.jpg');
+await page.waitForFunction(() => window.__mn.S.photo);
+await page.waitForTimeout(1500);
+await page.click('#btnAlign');
+await page.waitForTimeout(500);
+await page.screenshot({ path: 'align-1.png' });
+// un doigt : glisser de 60 px vers la droite
+const box = await page.locator('.gesture').boundingBox();
+await page.mouse.move(box.x + 200, box.y + 300); await page.mouse.down(); await page.mouse.move(box.x + 260, box.y + 300, { steps: 5 }); await page.mouse.up();
+await page.click('#alRotR');
+await page.mouse.move(box.x + 200, box.y + 300); await page.mouse.wheel(0, -100);
+await page.screenshot({ path: 'align-2.png' });
+await page.click('#alOk');
+await page.waitForTimeout(500);
+console.log('après validation:', await page.textContent('#calInfo'), '| H', await page.evaluate(() => !!window.__mn.H));
+// affinage : 4 vrais points -> superposition oubliée
+for (const c of pairs.cal.slice(0, 4)) await page.evaluate(([px, ll]) => { const m = window.__mn; m.photo.fire('click', { latlng: L.latLng(-px[1], px[0]) }); m.geo.fire('click', { latlng: L.latLng(ll[0], ll[1]) }); }, [c.px, c.ll]);
+await page.waitForTimeout(300);
+console.log('après 4 points:', await page.textContent('#calInfo'));
+console.log('errors', errors);
+await browser.close();

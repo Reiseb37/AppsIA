@@ -152,6 +152,7 @@ function ensureProj() {
 // ---------------------------------------------------------------- onglets
 let currentTab = null;
 function showTab(name) {
+  if (currentTab === 'calage' && name !== 'calage' && sim) endAlign(true);
   currentTab = name;
   $$('.tab').forEach((t) => t.classList.toggle('active', t.id === 'tab-' + name));
   $$('#tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
@@ -349,10 +350,12 @@ $('#filePhoto').addEventListener('change', async (e) => {
 
 function recomputeH() {
   H = Hinv = null;
-  if (S.cal.length >= 2) {
+  const real = S.cal.filter((c) => !c.v);
+  const used = real.length >= 4 ? real : S.cal;
+  if (used.length >= 2) {
     ensureProj();
     try {
-      const t = computeTransform(S.cal.map((c) => c.img), S.cal.map((c) => proj.toXY(c.geo[0], c.geo[1])));
+      const t = computeTransform(used.map((c) => c.img), used.map((c) => proj.toXY(c.geo[0], c.geo[1])));
       H = t.H; Hinv = t.Hinv;
       S._res = t.residuals; S._rms = t.rms; S._kind = t.kind;
     } catch (err) {
@@ -366,6 +369,7 @@ function recomputeH() {
 const calIcon = (n, pend) => L.divIcon({ className: '', html: `<div class="mk mk-cal${pend ? ' pending' : ''}">${n}</div>`, iconSize: [22, 22] });
 function drawCal() {
   S.cal.forEach((c, i) => {
+    if (c.v) return;
     const mi = L.marker(imgToLL(c.img), { icon: calIcon(i + 1), draggable: true }).addTo(calImgLayer);
     mi.on('drag', () => { c.img = llToImg(mi.getLatLng()); liveCal(); });
     mi.on('dragend', () => { c.img = llToImg(mi.getLatLng()); afterCal(); });
@@ -412,7 +416,7 @@ photo.on('click', (e) => {
   }
 });
 geo.on('click', (e) => {
-  if (currentTab !== 'calage') return;
+  if (currentTab !== 'calage' || sim) return;
   if (!pendingCal) return toast('Touche d’abord un repère sur la photo (en haut), ou utilise 🎯 Viser');
   addCalPair(pendingCal, e.latlng);
 });
@@ -477,6 +481,156 @@ $('#btnCalClear').addEventListener('click', () => {
   S.cal = []; pendingCal = null;
   afterCal();
 });
+
+
+// ---------------------------------------------------------------- 2b. SUPERPOSER (calage en un geste)
+// La photo transparente est posée sur la carte ; un doigt la déplace, deux doigts la tournent
+// et la mettent à l'échelle. Validation = points de calage virtuels, affinables ensuite.
+let sim = null; // {tx, ty, s, th, cx, cy}
+const gestureEl = L.DomUtil.create('div', 'gesture', geo.getContainer());
+L.DomEvent.disableClickPropagation(gestureEl);
+L.DomEvent.disableScrollPropagation(gestureEl);
+
+function simToH(q) {
+  const c = Math.cos(q.th), n = Math.sin(q.th), s = q.s;
+  return [s * c, s * n, q.tx - s * c * q.cx - s * n * q.cy, s * n, -s * c, q.ty - s * n * q.cx + s * c * q.cy, 0, 0, 1];
+}
+function applySim() {
+  H = simToH(sim);
+  Hinv = invH(H);
+  if (overlay) { if (!geo.hasLayer(overlay)) overlay.addTo(geo); overlay._update(); }
+}
+function invH(M) {
+  const [a, b, c, d, e, f, g, h, i] = M;
+  const A = e * i - f * h, B = -(d * i - f * g), Cc = d * h - e * g, det = a * A + b * B + c * Cc;
+  return [A, -(b * i - c * h), b * f - c * e, B, a * i - c * g, -(a * f - c * d), Cc, -(a * h - b * g), a * e - b * d].map((v) => v / det);
+}
+
+function startAlign() {
+  if (!S.photo) return toast('Prends d’abord la photo du plan');
+  ensureProj();
+  const cx = S.photo.w / 2, cy = S.photo.h / 2;
+  if (H) {
+    // on part du calage actuel
+    const o = applyH(H, [cx, cy]), e = applyH(H, [cx + 100, cy]);
+    sim = { tx: o[0], ty: o[1], s: Math.hypot(e[0] - o[0], e[1] - o[1]) / 100, th: Math.atan2(e[1] - o[1], e[0] - o[0]), cx, cy };
+  } else {
+    // carte A3 au 1/10 000 ≈ 4,2 km sur sa grande longueur ; la photo la cadre à ~90 %
+    const s = 4200 / Math.max(S.photo.w, S.photo.h);
+    const at = gps ? proj.toXY(gps.lat, gps.lon) : llToXY(geo.getCenter());
+    sim = { tx: at[0], ty: at[1], s, th: 0, cx, cy };
+    if (gps && S.start) {
+      // le triangle de départ sous la position GPS
+      const p = [S.start.img[0] - cx, S.start.img[1] - cy];
+      sim.tx = at[0] - s * p[0]; sim.ty = at[1] + s * p[1];
+    }
+  }
+  $('#tab-calage').classList.add('aligning');
+  $('#alignBar').style.display = '';
+  $('#calBar').style.display = 'none';
+  gestureEl.classList.add('on');
+  geo.dragging.disable(); geo.touchZoom.disable(); geo.scrollWheelZoom.disable(); geo.doubleClickZoom.disable();
+  if (S.opacity > 0.75 || S.opacity < 0.3) { S.opacity = 0.55; overlay && overlay.setOpacity(S.opacity); $('#rngOpacityCal').value = S.opacity; }
+  setTimeout(() => {
+    geo.invalidateSize();
+    applySim();
+    const ll = xyToLL([sim.tx, sim.ty]);
+    const span = sim.s * Math.max(S.photo.w, S.photo.h);
+    const z = Math.log2((156543.03 * Math.cos((ll[0] * Math.PI) / 180) * geo.getSize().x) / (span * 1.1));
+    geo.setView(ll, Math.max(11, Math.min(17, Math.floor(z))), { animate: false });
+    overlay && overlay._update();
+  }, 50);
+  $('#calInfo').innerHTML = 'Un doigt : déplacer la photo. Deux doigts : tourner et ajuster la taille. Aligne les chemins et routes, puis ✓ Valider. Les boutons tournent d’un quart de tour.';
+}
+
+function endAlign(validate) {
+  $('#tab-calage').classList.remove('aligning');
+  $('#alignBar').style.display = 'none';
+  $('#calBar').style.display = '';
+  gestureEl.classList.remove('on');
+  geo.dragging.enable(); geo.touchZoom.enable(); geo.scrollWheelZoom.enable(); geo.doubleClickZoom.enable();
+  if (validate && sim) {
+    const Hs = simToH(sim);
+    const { w, h } = S.photo;
+    const virt = [[0.2, 0.2], [0.8, 0.2], [0.8, 0.8], [0.2, 0.8], [0.5, 0.5]].map(([u, v]) => {
+      const img = [u * w, v * h];
+      const ll = xyToLL(applyH(Hs, img));
+      return { img, geo: ll, v: true };
+    });
+    S.cal = [...S.cal.filter((c) => !c.v), ...virt];
+    sim = null;
+    afterCal();
+    toast('Calage fait. Pour l’affiner, ajoute 2 ou 3 vrais points (🎯 Viser) là où ça décale.', 4500);
+  } else {
+    sim = null;
+    recomputeH();
+    refreshLayers();
+  }
+  setTimeout(() => { geo.invalidateSize(); photo.invalidateSize(); }, 50);
+}
+
+// gestes
+const pts = new Map();
+const toXYc = (e) => {
+  const r = geo.getContainer().getBoundingClientRect();
+  return llToXY(geo.containerPointToLatLng([e.clientX - r.left, e.clientY - r.top]));
+};
+let gPrev = null;
+function gestureState() {
+  const a = [...pts.values()];
+  if (a.length === 1) return { n: 1, p: a[0] };
+  if (a.length >= 2) return { n: 2, p1: a[0], p2: a[1] };
+  return null;
+}
+gestureEl.addEventListener('pointerdown', (e) => { gestureEl.setPointerCapture(e.pointerId); pts.set(e.pointerId, toXYc(e)); gPrev = gestureState(); });
+gestureEl.addEventListener('pointermove', (e) => {
+  if (!pts.has(e.pointerId) || !sim) return;
+  pts.set(e.pointerId, toXYc(e));
+  const cur = gestureState();
+  if (!cur || !gPrev || cur.n !== gPrev.n) { gPrev = cur; return; }
+  if (cur.n === 1) {
+    sim.tx += cur.p[0] - gPrev.p[0];
+    sim.ty += cur.p[1] - gPrev.p[1];
+  } else {
+    const vp = [gPrev.p2[0] - gPrev.p1[0], gPrev.p2[1] - gPrev.p1[1]], vn = [cur.p2[0] - cur.p1[0], cur.p2[1] - cur.p1[1]];
+    const lp = Math.hypot(...vp), ln = Math.hypot(...vn);
+    if (lp > 1 && ln > 1) {
+      const k = ln / lp, dth = Math.atan2(vn[1], vn[0]) - Math.atan2(vp[1], vp[0]);
+      const mp = [(gPrev.p1[0] + gPrev.p2[0]) / 2, (gPrev.p1[1] + gPrev.p2[1]) / 2], mn = [(cur.p1[0] + cur.p2[0]) / 2, (cur.p1[1] + cur.p2[1]) / 2];
+      rotateScaleAbout(mp, mn, k, dth);
+    }
+  }
+  gPrev = cur;
+  requestAnimationFrame(applySim);
+});
+const gEnd = (e) => { pts.delete(e.pointerId); gPrev = gestureState(); };
+gestureEl.addEventListener('pointerup', gEnd);
+gestureEl.addEventListener('pointercancel', gEnd);
+// molette (ordinateur) : zoom de la photo, Maj+molette : rotation
+gestureEl.addEventListener('wheel', (e) => {
+  if (!sim) return;
+  e.preventDefault();
+  const m = toXYc(e);
+  if (e.shiftKey) rotateScaleAbout(m, m, 1, (e.deltaY > 0 ? 1 : -1) * 0.01);
+  else rotateScaleAbout(m, m, e.deltaY > 0 ? 0.98 : 1.02, 0);
+  applySim();
+}, { passive: false });
+
+function rotateScaleAbout(mp, mn, k, dth) {
+  const c = Math.cos(dth), n = Math.sin(dth);
+  const dx = sim.tx - mp[0], dy = sim.ty - mp[1];
+  sim.tx = mn[0] + k * (c * dx - n * dy);
+  sim.ty = mn[1] + k * (n * dx + c * dy);
+  sim.s *= k;
+  sim.th += dth;
+}
+const rotView = (deg) => { if (!sim) return; const m = llToXY(geo.getCenter()); rotateScaleAbout(m, m, 1, (deg * Math.PI) / 180); applySim(); };
+$('#alRotL').addEventListener('click', () => rotView(90));
+$('#alRotR').addEventListener('click', () => rotView(-90));
+$('#alFineL').addEventListener('click', () => rotView(2));
+$('#alFineR').addEventListener('click', () => rotView(-2));
+$('#alOk').addEventListener('click', () => endAlign(true));
+$('#btnAlign').addEventListener('click', startAlign);
 
 // ---------------------------------------------------------------- 3. BALISES
 let tool = 'c1', editing = null;
@@ -1088,10 +1242,12 @@ function updateInfos() {
     : S.bbox ? 'Zone définie, données en cours de chargement…' : 'Aucune zone téléchargée.';
   // calage
   if (currentTab === 'calage') {
-    let txt = !S.photo ? 'Commence par prendre la photo du plan.' : `${S.cal.length} point(s) de calage. `;
+    const nv = S.cal.filter((c) => c.v).length, nr = S.cal.length - nv;
+    let txt = !S.photo ? 'Commence par prendre la photo du plan.' : nv ? `Calage par superposition + ${nr} point(s) précis. ` : `${S.cal.length} point(s) de calage. `;
     if (S.photo && S._res && H) {
-      txt += `Écart moyen <b>${S._rms.toFixed(1)} m</b> (${S._kind}) : ` + S._res.map((r, i) => `${i + 1}:${r.toFixed(0)} m`).join(' · ');
-      if (S.cal.length === 2) txt = `2 points : calage rapide (échelle + rotation). La photo est superposée à la carte : règle la transparence et ajoute 2 à 4 points loin des premiers.`;
+      if (!nv || nr >= 4) txt += `Écart moyen <b>${S._rms.toFixed(1)} m</b> (${S._kind}) : ` + S._res.map((r, i) => `${i + 1}:${r.toFixed(0)} m`).join(' · ');
+      if (nv) txt += nr < 4 ? 'Ajoute des points (🎯 Viser) là où la superposition décale ; à partir de 4 points précis, la superposition manuelle est oubliée.' : '';
+      else if (S.cal.length === 2) txt = `2 points : calage rapide (échelle + rotation). La photo est superposée à la carte : règle la transparence et ajoute 2 à 4 points loin des premiers.`;
       else if (S.cal.length < 4) txt += ' — ajoute un 4e point pour corriger la perspective.';
       else if (S._rms > 25) txt += ' — écart élevé : vérifie le point le plus faux.';
     } else if (S.photo) txt += 'Mets un repère net (carrefour, pont…) sous le viseur de la photo puis 🎯 Viser, et pareil sur la carte. Ou touche directement. Au départ, 📡 Je suis ici sur le triangle donne un point.';
