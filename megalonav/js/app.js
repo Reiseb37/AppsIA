@@ -389,6 +389,7 @@ photo.on('click', (e) => {
   } else if (currentTab === 'balises') {
     const p = llToImg(e.latlng);
     if (tool === 'fzone' || tool === 'froute') addDraftPoint(p);
+    else if (tool === 'fpass') { S.forbidManual.push({ id: 'p' + Date.now().toString(36), kind: 'pass', type: F_OFF, img: [p] }); save(); applyForbiddenNow(); refreshLayers(); toast('Passage ajouté : la route interdite se franchit ici'); }
     else if (tool === 'fedit') toggleForbidAt(p);
     else addControlAt(p);
   }
@@ -419,6 +420,7 @@ $$('#ctlTools button, #forbidTools button[data-tool]').forEach((b) =>
     tool = b.dataset.tool;
     $$('#ctlTools button, #forbidTools button[data-tool]').forEach((x) => x.classList.toggle('sel', x === b));
     if (tool === 'fzone' || tool === 'froute') toast(tool === 'fzone' ? 'Touche les sommets de la zone interdite, puis Terminer' : 'Touche les points le long de la route interdite, puis Terminer', 3500);
+    if (tool === 'fpass') toast('Touche chaque passage conseillé )( sur une route interdite', 3500);
     if (tool === 'fedit') toast('Touche une zone ou une route pour changer son type (zone → route → ignoré)', 3500);
   })
 );
@@ -525,11 +527,11 @@ $('#btnDetect').addEventListener('click', async () => {
   if (!S.photo) return toast('Prends d’abord la photo du plan');
   if (!H) return toast('Cale d’abord la photo (onglet 2)');
   if (!S.controls.length) toast('Conseil : place d’abord les balises, leurs cercles seront ignorés', 3500);
-  busy('Analyse du violet sur la photo…');
+  busy('Analyse de la photo : violet et quadrillages (≈ 10 s)…');
   try {
     const blob = await idbGet('photo');
     const bmp = await createImageBitmap(blob);
-    const AW = Math.min(1600, S.photo.w);
+    const AW = Math.min(1400, S.photo.w);
     const scale = AW / S.photo.w;
     const w = AW, h = Math.round(S.photo.h * scale);
     const cv = document.createElement('canvas');
@@ -557,7 +559,7 @@ $('#btnDetect').addEventListener('click', async () => {
     makeForbidOverlay();
     await applyForbiddenNow();
     const nz = S.forbidComps.filter((c) => c.type === F_ZONE).length, nr = S.forbidComps.filter((c) => c.type === F_ROUTE).length;
-    toast(`${nz} zone(s) et ${nr} route(s) interdite(s) détectées. Vérifie en rouge/orange sur la photo.`, 5000);
+    toast(`${nz} zone(s) et ${nr} trait(s) violet(s) détectés. Vérifie : touche ✎ pour ignorer une fausse détection, ⛔ pour ajouter une zone oubliée.`, 6000);
   } catch (err) {
     toast('Erreur d’analyse : ' + err.message, 5000);
   } finally {
@@ -601,6 +603,10 @@ function drawForbidImg() {
   const style = (t) => ({ color: t === F_ZONE ? '#ff0000' : t === F_ROUTE ? '#ff9800' : '#888', weight: t === F_ROUTE ? 5 : 3, fillOpacity: 0.3, dashArray: t === F_OFF ? '4 6' : null, interactive: false });
   for (const m of S.forbidManual) {
     const lls = m.img.map(imgToLL);
+    if (m.kind === 'pass') {
+      L.marker(lls[0], { icon: L.divIcon({ className: '', html: '<div style="color:#3fb950;font-weight:900;font-size:18px;text-shadow:0 0 3px #000">)(</div>', iconSize: [20, 20] }), interactive: false }).addTo(forbidImgLayer);
+      continue;
+    }
     (m.kind === 'poly' ? L.polygon(lls, style(m.type)) : L.polyline(lls, style(m.type))).addTo(forbidImgLayer);
   }
   if (draft) {
@@ -650,7 +656,7 @@ function toggleForbidAt(p) {
   // formes dessinées à la main : zone → supprimée ; route → infranchissable → supprimée
   for (let k = S.forbidManual.length - 1; k >= 0; k--) {
     const m = S.forbidManual[k];
-    const hit = m.kind === 'poly' ? pointInPoly(p, m.img) : m.img.some((q, i) => i > 0 && distSeg(p, m.img[i - 1], q) < tol);
+    const hit = m.kind === 'pass' ? Math.hypot(p[0] - m.img[0][0], p[1] - m.img[0][1]) < tol * 1.5 : m.kind === 'poly' ? pointInPoly(p, m.img) : m.img.some((q, i) => i > 0 && distSeg(p, m.img[i - 1], q) < tol);
     if (!hit) continue;
     if (m.kind === 'line' && m.type === F_ROUTE) { m.type = F_ZONE; toast('Trait infranchissable'); }
     else { S.forbidManual.splice(k, 1); toast('Forme supprimée'); }
@@ -688,6 +694,7 @@ async function applyForbiddenNow() {
     auto = { ...forbidAuto, types };
   }
   const manual = S.forbidManual.map((m) => ({ type: m.type, kind: m.kind, xy: m.img.map(imgToXY) }));
+  manual.sort((a, b) => (a.kind === 'pass') - (b.kind === 'pass'));
   if (!auto && !manual.length && !gridInfo.forbidApplied) return;
   try {
     // Hinv : local XY -> px photo

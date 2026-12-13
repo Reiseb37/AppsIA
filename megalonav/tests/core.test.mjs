@@ -238,3 +238,30 @@ test('interdictions : détection du violet, zone hachurée vs route, exclusion d
   const onRoute = r2.pts.filter((p) => Math.abs(p[1] - 100) < 4).length;
   assert.ok(onRoute <= 3, 'ne suit pas la route interdite');
 });
+
+test('quadrillage brun sur jaune = zone, rayures simples = rien ; passage conseillé', async () => {
+  const { detectForbidden, applyForbidden, F_ZONE, F_ROUTE } = await import('../js/core/forbid.js');
+  const w = 300, h = 200, rgba = new Uint8ClampedArray(w * h * 4);
+  for (let i = 0; i < w * h; i++) { rgba[4 * i] = 240; rgba[4 * i + 1] = 195; rgba[4 * i + 2] = 70; rgba[4 * i + 3] = 255; } // jaune
+  const put = (x, y, c) => { const i = (y * w + x) * 4; rgba[i] = c[0]; rgba[i + 1] = c[1]; rgba[i + 2] = c[2]; };
+  // quadrillage brun (violet imprimé sur jaune) en diagonale, pas de 8 px, zone 120x120
+  for (let y = 40; y < 160; y++) for (let x = 20; x < 140; x++) if ((x + y) % 8 < 2 || (x - y + 400) % 8 < 2) put(x, y, [150, 60, 40]);
+  // rayures vertes dans une seule direction (végétation)
+  for (let y = 40; y < 160; y++) for (let x = 170; x < 290; x++) if ((x + y) % 8 < 2) put(x, y, [60, 140, 60]);
+  const res = detectForbidden(rgba, w, h, { mPerPx: 3 });
+  const zones = res.comps.filter((c) => c.type === F_ZONE);
+  assert.equal(zones.length, 1, JSON.stringify(res.comps.map((c) => [c.type, c.bbox, c.hatch && c.hatch.toFixed(2)])));
+  assert.ok(zones[0].bbox[0] < 40 && zones[0].bbox[2] > 120 && zones[0].bbox[2] < 165);
+  // passage conseillé : rétablit le terrain sous une route interdite
+  const g = buildGrid([], { minX: 0, minY: 0, maxX: 200, maxY: 200 }, 5);
+  applyForbidden(g, null, null, [
+    { type: F_ZONE, kind: 'line', xy: [[0, 100], [200, 100]] },
+    { type: 0, kind: 'pass', xy: [[100, 100]] },
+  ]);
+  const at = (x, y) => g.cls[Math.floor(y / 5) * g.W + Math.floor(x / 5)];
+  assert.equal(at(50, 100), C.FORBIDDEN);
+  assert.equal(at(100, 100), C.UNKNOWN);
+  const tab = costTable('mixte', DEFAULT_SETTINGS), cost = costGrid(g, tab);
+  const r = routeAStar(g, cost, minOf(tab), [30, 40], [30, 160]);
+  assert.ok(r.pts.some((p) => Math.abs(p[0] - 100) < 20 && Math.abs(p[1] - 100) < 20), 'franchit au passage');
+});
