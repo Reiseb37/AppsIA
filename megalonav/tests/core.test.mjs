@@ -301,3 +301,18 @@ test('voie interdite ×××× : croix alignées reliées en un trait continu ; b
   assert.ok(res.comps.every((c) => !(c.bbox[0] >= 550 && c.type === F_ZONE)), 'bord ignoré');
   assert.ok(res.comps.some((c) => c.type === F_ROUTE));
 });
+
+test('balises : cercles violets détectés, petits « 0 » des numéros ignorés', async () => {
+  const { detectControls } = await import('../js/core/controls.js');
+  const w = 500, h = 400, rgba = new Uint8ClampedArray(w * h * 4).fill(255);
+  const put = (x, y, col) => { if (x < 0 || y < 0 || x >= w || y >= h) return; const i = (y * w + x) * 4; rgba[i] = col[0]; rgba[i + 1] = col[1]; rgba[i + 2] = col[2]; };
+  const ring = (cx, cy, r, col, th = 2) => { for (let a = 0; a < 720; a++) for (let t = 0; t < th; t++) put(Math.round(cx + (r + t) * Math.cos((a * Math.PI) / 360)), Math.round(cy + (r + t) * Math.sin((a * Math.PI) / 360)), col); };
+  const MAG = [200, 60, 200];
+  const truth = [[80, 80], [250, 120], [400, 300], [150, 300]];
+  for (const [x, y] of truth) ring(x, y, 14, MAG);
+  // chiffres « 0 » plus petits à côté des cercles
+  for (const [x, y] of truth) ring(x + 26, y, 5, MAG);
+  const found = detectControls(rgba, w, h, 2.2);
+  assert.equal(found.length, truth.length, JSON.stringify(found.map((c) => [c.x, c.y, c.r])));
+  for (const [x, y] of truth) assert.ok(found.some((c) => Math.hypot(c.x - x, c.y - y) <= 3));
+});

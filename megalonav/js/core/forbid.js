@@ -6,7 +6,7 @@ import { applyH } from './homography.js';
 
 export const F_OFF = 0, F_ZONE = 1, F_ROUTE = 2;
 
-function rgbToHsv(r, g, b) {
+export function rgbToHsv(r, g, b) {
   const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
   let h = 0;
   if (d > 0) {

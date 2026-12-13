@@ -5,6 +5,7 @@ import { fetchOverpass } from './core/osm.js';
 import { DEFAULT_SETTINGS, CLASS_LABELS } from './core/costs.js';
 import { buildGPX, densify } from './core/gpx.js';
 import { detectForbidden, F_OFF, F_ZONE, F_ROUTE } from './core/forbid.js';
+import { detectControls } from './core/controls.js';
 import { idbGet, idbSet, loadState, saveState } from './store.js';
 
 const L = window.L;
@@ -39,7 +40,7 @@ const S = Object.assign(
   loadState() || {}
 );
 S.settings = { ...DEFAULT_SETTINGS, ...S.settings };
-export const VERSION = 'v1.6';
+export const VERSION = 'v1.7';
 document.getElementById('appVer').textContent = VERSION;
 
 // ---------------------------------------------------------------- mise à jour de l'appli
@@ -844,7 +845,9 @@ async function runDetect(auto) {
   if (!S.photo) return toast('Prends d’abord la photo du plan');
   if (!H) return toast('Cale d’abord la photo (onglet 2)');
   runDetect.running = true;
-  busy('Lecture automatique des zones et voies interdites (≈ 10 s)…');
+  busy('Lecture automatique des balises et des interdits (≈ 15 s)…');
+  await new Promise((r) => setTimeout(r, 50));
+  let nCtl = 0;
   try {
     const blob = await idbGet('photo');
     const bmp = await createImageBitmap(blob);
@@ -857,6 +860,22 @@ async function runDetect(auto) {
     ctx.drawImage(bmp, 0, 0, w, h);
     const rgba = ctx.getImageData(0, 0, w, h).data;
     const mPerPx = mPerPhotoPx() / scale;
+    // balises : cercles violets (seulement si aucune balise n'est encore posée sur cette carte)
+    if (!S.controls.some((c) => c.sheet === SH())) {
+      const circles = detectControls(rgba, w, h, mPerPx);
+      const known = S.controls.map(cImg).filter(Boolean);
+      const mPerPhoto = mPerPx * scale;
+      for (const cc of circles) {
+        const img = [cc.x / scale, cc.y / scale];
+        if (known.some((p) => Math.hypot(p[0] - img[0], p[1] - img[1]) * mPerPhoto < 40)) continue;
+        if ([S.start, S.finish].map(cImg).some((p) => p && Math.hypot(p[0] - img[0], p[1] - img[1]) * mPerPhoto < 40)) continue;
+        S.controls.push({ id: 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), num: nextNum(), score: 1, img, sheet: SH(), auto: true });
+        nCtl++;
+      }
+      if (nCtl) { S.plan = null; save(); }
+      busy('Lecture des zones et voies interdites…');
+      await new Promise((r) => setTimeout(r, 30));
+    }
     const exclude = [
       ...S.controls.map(cImg).filter(Boolean).map((p) => ({ x: p[0] * scale, y: p[1] * scale, rM: 45 })),
       ...[S.start, S.finish].map(cImg).filter(Boolean).map((p) => ({ x: p[0] * scale, y: p[1] * scale, rM: 55 })),
@@ -876,7 +895,7 @@ async function runDetect(auto) {
     makeForbidOverlay();
     await applyForbiddenNow();
     const nz = S.forbidComps.filter((c) => c.type === F_ZONE).length, nr = S.forbidComps.filter((c) => c.type === F_ROUTE).length;
-    toast(`Interdits lus sur la photo : ${nz} zone(s) et ${nr} voie(s). En rouge sur la photo ; touche ✎ puis l’élément pour corriger une erreur.`, 6000);
+    toast(`Lu sur la photo : ${nCtl ? nCtl + ' balise(s), ' : ''}${nz} zone(s) interdite(s) et ${nr} voie(s). Touche une balise pour son numéro et ses points ; ajoute celles qui manquent d’un toucher.`, 7000);
   } catch (err) {
     toast('Erreur d’analyse : ' + err.message, 5000);
   } finally {

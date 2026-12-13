@@ -28,6 +28,10 @@ await page.setInputFiles('#filePhoto', '/home/user/megalonav/tests/fixtures/phot
 await page.waitForFunction(() => window.__mn.S.photo);
 await calibrate(1);
 await page.click('[data-tab=balises]');
+await page.waitForFunction(() => !document.querySelector('#busy') || document.querySelector('#busy').classList.contains('hidden'), null, { timeout: 90000 });
+await page.waitForTimeout(600);
+await page.waitForFunction(() => document.querySelector('#busy').classList.contains('hidden'), null, { timeout: 90000 });
+await page.evaluate(() => { const S = window.__mn.S; S.controls = S.controls.filter((c) => !c.auto); });
 await page.click('[data-tool=start]');
 await tap(pairs.startpx, 1);
 for (let i = 0; i < 15; i++) { await page.click(i < 7 ? '[data-tool=c5]' : '[data-tool=c1]'); await tap(pairs.ctlpx[i], 1); await page.click('#ctlOk'); }
