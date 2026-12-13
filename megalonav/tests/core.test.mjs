@@ -265,3 +265,15 @@ test('quadrillage brun sur jaune = zone, rayures simples = rien ; passage consei
   const r = routeAStar(g, cost, minOf(tab), [30, 40], [30, 160]);
   assert.ok(r.pts.some((p) => Math.abs(p[0] - 100) < 20 && Math.abs(p[1] - 100) < 20), 'franchit au passage');
 });
+
+test('calage 2 points : similitude avec inversion de l’axe y', async () => {
+  const { similarity } = await import('../js/core/homography.js');
+  // photo tournée de 90° : px x -> nord, px y -> est ; 1 px = 2 m
+  const f = ([x, y]) => [y * 2 + 100, x * 2 - 50];
+  const src = [[10, 20], [300, 150]];
+  const t = computeTransform(src, src.map(f));
+  assert.equal(t.kind, 'similitude');
+  const q = applyH(t.H, [77, 88]), r = f([77, 88]);
+  assert.ok(Math.hypot(q[0] - r[0], q[1] - r[1]) < 1e-6, JSON.stringify([q, r]));
+  assert.ok(similarity);
+});

@@ -349,7 +349,7 @@ $('#filePhoto').addEventListener('change', async (e) => {
 
 function recomputeH() {
   H = Hinv = null;
-  if (S.cal.length >= 3) {
+  if (S.cal.length >= 2) {
     ensureProj();
     try {
       const t = computeTransform(S.cal.map((c) => c.img), S.cal.map((c) => proj.toXY(c.geo[0], c.geo[1])));
@@ -367,12 +367,28 @@ const calIcon = (n, pend) => L.divIcon({ className: '', html: `<div class="mk mk
 function drawCal() {
   S.cal.forEach((c, i) => {
     const mi = L.marker(imgToLL(c.img), { icon: calIcon(i + 1), draggable: true }).addTo(calImgLayer);
+    mi.on('drag', () => { c.img = llToImg(mi.getLatLng()); liveCal(); });
     mi.on('dragend', () => { c.img = llToImg(mi.getLatLng()); afterCal(); });
     const mg = L.marker(c.geo, { icon: calIcon(i + 1), draggable: true }).addTo(calGeoLayer);
+    mg.on('drag', () => { const ll = mg.getLatLng(); c.geo = [ll.lat, ll.lng]; liveCal(); });
     mg.on('dragend', () => { const ll = mg.getLatLng(); c.geo = [ll.lat, ll.lng]; afterCal(); });
   });
   if (pendingCal) L.marker(imgToLL(pendingCal), { icon: calIcon(S.cal.length + 1, true) }).addTo(calImgLayer);
 }
+// pendant un glisser : on recale la superposition en direct (sans tout redessiner)
+let liveT = 0;
+function liveCal() {
+  const now = performance.now();
+  if (now - liveT < 60) return;
+  liveT = now;
+  recomputeH();
+  if (overlay && H) {
+    if (!geo.hasLayer(overlay)) overlay.addTo(geo);
+    overlay._update();
+  }
+  updateInfos();
+}
+
 function afterCal() {
   recomputeH();
   save();
@@ -385,7 +401,8 @@ photo.on('click', (e) => {
   if (currentTab === 'calage') {
     pendingCal = llToImg(e.latlng);
     refreshLayers();
-    toast('Maintenant touche le même endroit sur la carte (en bas)');
+    if (H) { const ll = imgToGeo(pendingCal); geo.setView(ll, Math.max(geo.getZoom(), 16), { animate: false }); }
+    toast(H ? 'La carte est centrée sur la position estimée : touche le repère exact' : 'Maintenant touche le même endroit sur la carte (en bas)');
   } else if (currentTab === 'balises') {
     const p = llToImg(e.latlng);
     if (tool === 'fzone' || tool === 'froute') addDraftPoint(p);
@@ -396,12 +413,61 @@ photo.on('click', (e) => {
 });
 geo.on('click', (e) => {
   if (currentTab !== 'calage') return;
-  if (!pendingCal) return toast('Touche d’abord un repère sur la photo (en haut)');
+  if (!pendingCal) return toast('Touche d’abord un repère sur la photo (en haut), ou utilise 🎯 Viser');
+  addCalPair(pendingCal, e.latlng);
+});
+function addCalPair(img, ll) {
   ensureProj();
-  S.cal.push({ img: pendingCal, geo: [e.latlng.lat, e.latlng.lng] });
+  S.cal.push({ img, geo: [ll.lat, ll.lng] });
   pendingCal = null;
   afterCal();
+  if (S.cal.length === 2) toast('Calage rapide fait : la carte suit maintenant la photo. Ajoute 2 à 4 points pour affiner.', 4500);
+}
+
+// Viseur : on vise au centre de la photo, puis au centre de la carte (le doigt ne cache rien)
+$('#btnAim').addEventListener('click', () => {
+  if (!S.photo) return toast('Prends d’abord la photo du plan');
+  if (!pendingCal) {
+    pendingCal = llToImg(photo.getCenter());
+    refreshLayers();
+    if (H) syncGeoToPhoto(true);
+    toast(H ? 'Ajuste la carte (en bas) sous le viseur, puis 🎯 Viser' : 'Place maintenant le viseur de la carte (en bas) au même endroit, puis 🎯 Viser', 3500);
+  } else {
+    addCalPair(pendingCal, geo.getCenter());
+  }
 });
+
+// Au départ, on est sur le triangle : la position GPS donne un point de calage
+$('#btnHere').addEventListener('click', () => {
+  if (!S.photo) return toast('Prends d’abord la photo du plan');
+  if (!gps) return toast('Pas encore de position GPS');
+  if (gps.acc > 25) toast(`GPS peu précis (±${Math.round(gps.acc)} m)`);
+  const img = pendingCal || (S.start ? S.start.img : null) || llToImg(photo.getCenter());
+  addCalPair(img, L.latLng(gps.lat, gps.lon));
+  toast('Point GPS ajouté sur ' + (pendingCal ? 'le point visé' : S.start ? 'le triangle de départ' : 'le centre du viseur'));
+});
+
+// La carte suit la photo (même centre, même échelle) dès qu'un calage existe
+let syncing = false;
+function syncGeoToPhoto(force) {
+  if (!H || currentTab !== 'calage' || (!force && !$('#chkSync').checked) || syncing) return;
+  syncing = true;
+  const c = llToImg(photo.getCenter());
+  const ll = imgToGeo(c);
+  const mPerScreenPx = mPerPhotoPx() / Math.pow(2, photo.getZoom());
+  const z = Math.log2((156543.03 * Math.cos((ll.lat * Math.PI) / 180)) / mPerScreenPx);
+  geo.setView(ll, Math.max(10, Math.min(19, Math.round(z * 4) / 4)), { animate: false });
+  setTimeout(() => (syncing = false), 50);
+}
+photo.on('moveend zoomend', () => syncGeoToPhoto(false));
+
+$('#rngOpacityCal').addEventListener('input', (e) => {
+  S.opacity = parseFloat(e.target.value);
+  $('#rngOpacity').value = S.opacity;
+  overlay && overlay.setOpacity(S.opacity);
+  save();
+});
+
 $('#btnCalUndo').addEventListener('click', () => {
   if (pendingCal) pendingCal = null; else S.cal.pop();
   afterCal();
@@ -964,8 +1030,10 @@ $('#btnStart').addEventListener('click', () => {
 });
 
 $('#rngOpacity').value = S.opacity;
+$('#rngOpacityCal').value = S.opacity;
 $('#rngOpacity').addEventListener('input', (e) => {
   S.opacity = parseFloat(e.target.value);
+  $('#rngOpacityCal').value = S.opacity;
   overlay && overlay.setOpacity(S.opacity);
   save();
 });
@@ -1023,9 +1091,10 @@ function updateInfos() {
     let txt = !S.photo ? 'Commence par prendre la photo du plan.' : `${S.cal.length} point(s) de calage. `;
     if (S.photo && S._res && H) {
       txt += `Écart moyen <b>${S._rms.toFixed(1)} m</b> (${S._kind}) : ` + S._res.map((r, i) => `${i + 1}:${r.toFixed(0)} m`).join(' · ');
-      if (S.cal.length < 4) txt += ' — ajoute un 4e point pour corriger la perspective.';
+      if (S.cal.length === 2) txt = `2 points : calage rapide (échelle + rotation). La photo est superposée à la carte : règle la transparence et ajoute 2 à 4 points loin des premiers.`;
+      else if (S.cal.length < 4) txt += ' — ajoute un 4e point pour corriger la perspective.';
       else if (S._rms > 25) txt += ' — écart élevé : vérifie le point le plus faux.';
-    } else if (S.photo) txt += 'Touche un repère sur la photo, puis le même sur la carte.';
+    } else if (S.photo) txt += 'Mets un repère net (carrefour, pont…) sous le viseur de la photo puis 🎯 Viser, et pareil sur la carte. Ou touche directement. Au départ, 📡 Je suis ici sur le triangle donne un point.';
     $('#calInfo').innerHTML = txt;
   }
   // balises

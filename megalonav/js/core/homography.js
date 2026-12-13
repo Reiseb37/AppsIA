@@ -77,7 +77,8 @@ function leastSquares(rows, rhs) {
 
 export function computeTransform(src, dst) {
   if (src.length !== dst.length) throw new Error('Nombre de points différent');
-  if (src.length < 3) throw new Error('Il faut au moins 3 points (4 conseillés)');
+  if (src.length < 2) throw new Error('Il faut au moins 2 points (4 conseillés)');
+  if (src.length === 2) return similarity(src, dst);
   const Ts = normalization(src);
   const Td = normalization(dst);
   const s = src.map((p) => applyH(Ts, p));
@@ -118,4 +119,21 @@ export function cssMatrix3d(fromPts, toPts) {
   const [a, b, c, d, e, f, g, h, i] = H;
   // CSS est en colonnes : [m11 m12 m13 m14 | m21 ... ]
   return `matrix3d(${a},${d},0,${g},${b},${e},0,${h},0,0,1,0,${c},${f},0,${i})`;
+}
+
+// 2 points : similitude (échelle + rotation + translation). `reflect` gère l'inversion
+// d'axe entre pixels photo (y vers le bas) et mètres (y vers le haut).
+export function similarity(src, dst, reflect = true) {
+  const [p1, p2] = src, [q1, q2] = dst;
+  const sgn = reflect ? -1 : 1;
+  // q = [a -b; b a] * (x, sgn*y) + t
+  const u1 = [p1[0], sgn * p1[1]], u2 = [p2[0], sgn * p2[1]];
+  const dx = u2[0] - u1[0], dy = u2[1] - u1[1];
+  const ex = q2[0] - q1[0], ey = q2[1] - q1[1];
+  const n = dx * dx + dy * dy;
+  if (n < 1e-9) throw new Error('Points confondus');
+  const a = (dx * ex + dy * ey) / n, b = (dx * ey - dy * ex) / n;
+  const tx = q1[0] - (a * u1[0] - b * u1[1]), ty = q1[1] - (b * u1[0] + a * u1[1]);
+  const H = [a, -b * sgn, tx, b, a * sgn, ty, 0, 0, 1];
+  return { H, Hinv: inv3(H), residuals: [0, 0], rms: 0, kind: 'similitude' };
 }

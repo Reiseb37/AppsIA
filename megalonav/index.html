@@ -36,15 +36,21 @@
 
     <!-- 2. CALAGE -->
     <section id="tab-calage" class="tab">
-      <div class="slot photo half"></div>
-      <div class="slot geo half"></div>
+      <div class="slot photo half"><div class="crosshair"></div></div>
+      <div class="slot geo half"><div class="crosshair"></div></div>
       <div class="panel compact">
         <div class="row">
-          <label class="file primary">📷 Photo du plan<input type="file" id="filePhoto" accept="image/*" capture="environment"></label>
-          <button id="btnCalUndo">↶ Point</button>
-          <button id="btnCalClear">Tout effacer</button>
+          <label class="file primary">📷 Photo<input type="file" id="filePhoto" accept="image/*" capture="environment"></label>
+          <button id="btnAim" class="primary">🎯 Viser</button>
+          <button id="btnHere">📡 Je suis ici</button>
+          <button id="btnCalUndo">↶</button>
+          <button id="btnCalClear">🗑</button>
         </div>
-        <div id="calInfo" class="info">Touche un repère net sur la photo (haut), puis le même endroit sur la carte (bas). 4 à 6 points bien répartis.</div>
+        <div class="row small">
+          <label class="chk">Plan<input type="range" id="rngOpacityCal" min="0" max="1" step="0.05"></label>
+          <label class="chk"><input type="checkbox" id="chkSync" checked> Carte suit la photo</label>
+        </div>
+        <div id="calInfo" class="info"></div>
       </div>
     </section>
 
