@@ -1,0 +1,851 @@
+// Megalo-Nav : interface mobile.
+import { makeProjection, bearingXY, distXY } from './core/geo.js';
+import { computeTransform, applyH, cssMatrix3d } from './core/homography.js';
+import { fetchOverpass } from './core/osm.js';
+import { DEFAULT_SETTINGS, CLASS_LABELS } from './core/costs.js';
+import { buildGPX, densify } from './core/gpx.js';
+import { idbGet, idbSet, loadState, saveState } from './store.js';
+
+const L = window.L;
+const $ = (s) => document.querySelector(s);
+const $$ = (s) => [...document.querySelectorAll(s)];
+
+// ---------------------------------------------------------------- état
+const DEFAULT_CENTER = [47.2525, 0.3950]; // Cheillé / La Chapelle-Saint-Blaise
+const S = Object.assign(
+  {
+    origin: null, // {lat0, lon0}
+    bbox: null, // {s,w,n,e}
+    settings: { ...DEFAULT_SETTINGS },
+    duration: 180,
+    margin: 5,
+    planMode: 'mixte',
+    photo: null, // {w,h}
+    cal: [], // [{img:[x,y], geo:[lat,lon]}]
+    controls: [], // [{id,num,score,img:[x,y]}]
+    start: null, // {img}
+    finish: null,
+    plan: null, // {nodes:[ids], T, order:[ids], time, score, legs:[{pts:[[lat,lon]],min,len}]}
+    race: { startTime: null, visited: [], target: null },
+    mode: 'mixte',
+    opacity: 0.75,
+    view: null,
+  },
+  loadState() || {}
+);
+S.settings = { ...DEFAULT_SETTINGS, ...S.settings };
+let H = null, Hinv = null, proj = null, gridInfo = null, photoURL = null;
+let pendingCal = null, currentLeg = null, gps = null;
+const save = () => saveState(S);
+
+// ---------------------------------------------------------------- utilitaires UI
+function toast(msg, ms = 2500) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => t.classList.remove('show'), ms);
+}
+function busy(text) {
+  $('#busy').classList.toggle('hidden', text == null);
+  if (text != null) $('#busyText').textContent = text;
+}
+const fmtMin = (m) => {
+  if (!isFinite(m)) return '—';
+  const s = Math.round(m * 60);
+  const h = Math.floor(s / 3600), mm = Math.floor((s % 3600) / 60), ss = s % 60;
+  return h ? `${h}:${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}` : `${mm}:${String(ss).padStart(2, '0')}`;
+};
+const fmtM = (m) => (m >= 1000 ? (m / 1000).toFixed(2) + ' km' : Math.round(m) + ' m');
+
+// ---------------------------------------------------------------- worker
+const worker = new Worker('js/worker.js', { type: 'module' });
+let rpcId = 0;
+const pending = new Map();
+worker.onmessage = (e) => {
+  const { id, result, error, progress } = e.data;
+  const p = pending.get(id);
+  if (!p) return;
+  if (progress != null) return p.onProgress && p.onProgress(progress);
+  pending.delete(id);
+  error ? p.reject(new Error(error)) : p.resolve(result);
+};
+function call(type, payload, onProgress) {
+  return new Promise((resolve, reject) => {
+    const id = ++rpcId;
+    pending.set(id, { resolve, reject, onProgress });
+    worker.postMessage({ id, type, payload });
+  });
+}
+
+// ---------------------------------------------------------------- cartes
+const IGN = (layer, fmt) =>
+  `https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=${layer}&STYLE=normal&TILEMATRIXSET=PM&FORMAT=${fmt}&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}`;
+const baseLayers = {
+  'IGN Plan': L.tileLayer(IGN('GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2', 'image/png'), { maxZoom: 19, maxNativeZoom: 19, attribution: '© IGN' }),
+  'IGN Photo': L.tileLayer(IGN('ORTHOIMAGERY.ORTHOPHOTOS', 'image/jpeg'), { maxZoom: 19, maxNativeZoom: 19, attribution: '© IGN' }),
+  OSM: L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }),
+};
+const geo = L.map('geomap', { zoomControl: false, attributionControl: true }).setView(S.view?.c || DEFAULT_CENTER, S.view?.z || 14);
+baseLayers['IGN Plan'].addTo(geo);
+L.control.layers(baseLayers, null, { position: 'topright' }).addTo(geo);
+L.control.scale({ imperial: false, position: 'bottomleft' }).addTo(geo);
+geo.on('moveend', () => { S.view = { c: [geo.getCenter().lat, geo.getCenter().lng], z: geo.getZoom() }; save(); });
+
+const photo = L.map('photomap', { crs: L.CRS.Simple, minZoom: -6, maxZoom: 4, zoomSnap: 0.25, zoomControl: false, attributionControl: false });
+photo.setView([0, 0], 0);
+let photoLayer = null;
+const imgToLL = (p) => L.latLng(-p[1], p[0]);
+const llToImg = (ll) => [ll.lng, -ll.lat];
+
+// Superposition projective de la photo sur la carte.
+const ProjectiveImage = L.Layer.extend({
+  onAdd(map) {
+    this._img = L.DomUtil.create('img', 'photo-overlay leaflet-zoom-hide');
+    this._img.src = this.url;
+    this._img.style.width = this.w + 'px';
+    this._img.style.height = this.h + 'px';
+    this._img.style.opacity = this.opacity;
+    map.getPane('overlayPane').appendChild(this._img);
+    map.on('zoomend viewreset', this._update, this);
+    this._update();
+  },
+  onRemove(map) {
+    this._img.remove();
+    map.off('zoomend viewreset', this._update, this);
+  },
+  setOpacity(o) { this.opacity = o; if (this._img) this._img.style.opacity = o; },
+  _update() {
+    if (!this._map || !H) return;
+    const corners = [[0, 0], [this.w, 0], [this.w, this.h], [0, this.h]];
+    const to = corners.map((c) => {
+      const ll = imgToGeo(c);
+      const p = this._map.latLngToLayerPoint(ll);
+      return [p.x, p.y];
+    });
+    try { this._img.style.transform = cssMatrix3d(corners, to); } catch { /* calage dégénéré */ }
+  },
+});
+let overlay = null;
+
+function imgToGeo(p) {
+  const xy = applyH(H, p);
+  const [lat, lon] = proj.toLatLon(xy[0], xy[1]);
+  return L.latLng(lat, lon);
+}
+const imgToXY = (p) => applyH(H, p);
+const llToXY = (ll) => proj.toXY(ll.lat, ll.lng);
+const xyToLL = (xy) => proj.toLatLon(xy[0], xy[1]);
+
+function ensureProj() {
+  if (!S.origin) {
+    const c = geo.getCenter();
+    S.origin = { lat0: c.lat, lon0: c.lng };
+    save();
+  }
+  proj = makeProjection(S.origin.lat0, S.origin.lon0);
+}
+
+// ---------------------------------------------------------------- onglets
+let currentTab = null;
+function showTab(name) {
+  currentTab = name;
+  $$('.tab').forEach((t) => t.classList.toggle('active', t.id === 'tab-' + name));
+  $$('#tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
+  const sec = $('#tab-' + name);
+  const g = sec.querySelector('.slot.geo'), p = sec.querySelector('.slot.photo');
+  if (g) g.appendChild($('#geomap'));
+  if (p) p.appendChild($('#photomap'));
+  setTimeout(() => { geo.invalidateSize(); photo.invalidateSize(); }, 0);
+  refreshLayers();
+  localStorage.setItem('megalonav_tab', name);
+}
+$$('#tabs button').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
+
+// ---------------------------------------------------------------- calques
+const calGeoLayer = L.layerGroup().addTo(geo);
+const calImgLayer = L.layerGroup().addTo(photo);
+const ctlImgLayer = L.layerGroup().addTo(photo);
+const ctlGeoLayer = L.layerGroup().addTo(geo);
+const planLayer = L.layerGroup().addTo(geo);
+const legLayer = L.layerGroup().addTo(geo);
+const zoneLayer = L.layerGroup().addTo(geo);
+let gridOverlay = null;
+const gpsMarker = L.marker([0, 0], { icon: L.divIcon({ className: '', html: '<div class="mk mk-gps"></div>', iconSize: [18, 18] }), interactive: false, zIndexOffset: 1000 });
+const gpsCircle = L.circle([0, 0], { radius: 10, color: '#2f81f7', weight: 1, fillOpacity: 0.1, interactive: false });
+
+function refreshLayers() {
+  const t = currentTab;
+  calGeoLayer.clearLayers();
+  calImgLayer.clearLayers();
+  if (t === 'calage') drawCal();
+  ctlImgLayer.clearLayers();
+  if (t === 'balises' || t === 'calage') drawCtlImg();
+  drawCtlGeo();
+  drawZone();
+  planLayer.clearLayers();
+  if (t === 'plan' || t === 'course') drawPlan();
+  legLayer.clearLayers();
+  if (t === 'course') drawLeg();
+  if (overlay) {
+    const want = H && (t === 'calage' || t === 'plan' || t === 'course');
+    if (want && !geo.hasLayer(overlay)) overlay.addTo(geo);
+    if (!want && geo.hasLayer(overlay)) geo.removeLayer(overlay);
+  }
+  if (gridOverlay) {
+    const want = t === 'zone' && $('#chkGrid').checked;
+    if (want && !geo.hasLayer(gridOverlay)) gridOverlay.addTo(geo);
+    if (!want && geo.hasLayer(gridOverlay)) geo.removeLayer(gridOverlay);
+  }
+  updateInfos();
+}
+
+// ---------------------------------------------------------------- 1. ZONE
+function drawZone() {
+  zoneLayer.clearLayers();
+  if (S.bbox && currentTab === 'zone') L.rectangle([[S.bbox.s, S.bbox.w], [S.bbox.n, S.bbox.e]], { color: '#f0883e', weight: 2, fill: false, interactive: false }).addTo(zoneLayer);
+}
+
+async function buildGridFromOSM(osm) {
+  ensureProj();
+  const [x1, y1] = proj.toXY(S.bbox.s, S.bbox.w), [x2, y2] = proj.toXY(S.bbox.n, S.bbox.e);
+  gridInfo = await call('build', { osm, origin: S.origin, bboxXY: { minX: x1, minY: y1, maxX: x2, maxY: y2 }, cell: 5 });
+  makeGridOverlay();
+  updateInfos();
+}
+
+const CLASS_COLORS = ['#c8c8a0', '#ffffff', '#f2f2f2', '#000000', '#4caf50', '#1b5e20', '#d4e157', '#ffcc80', '#a1887f', '#bdbdbd', '#2196f3', '#424242', '#e91e63', '#64b5f6', '#0d47a1', '#9c27b0', '#4dd0e1', '#795548', '#aed581', '#33691e'];
+function makeGridOverlay() {
+  if (!gridInfo) return;
+  const { W, H: Hh, cls } = gridInfo;
+  const cv = document.createElement('canvas');
+  cv.width = W; cv.height = Hh;
+  const ctx = cv.getContext('2d');
+  const im = ctx.createImageData(W, Hh);
+  const rgb = CLASS_COLORS.map((h) => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)]);
+  for (let r = 0; r < Hh; r++)
+    for (let c = 0; c < W; c++) {
+      const v = cls[r * W + c], o = ((Hh - 1 - r) * W + c) * 4, k = rgb[v] || [255, 0, 0];
+      im.data[o] = k[0]; im.data[o + 1] = k[1]; im.data[o + 2] = k[2]; im.data[o + 3] = 170;
+    }
+  ctx.putImageData(im, 0, 0);
+  if (gridOverlay) geo.removeLayer(gridOverlay);
+  gridOverlay = L.imageOverlay(cv.toDataURL(), [[S.bbox.s, S.bbox.w], [S.bbox.n, S.bbox.e]], { opacity: 0.7 });
+  refreshLayers();
+}
+
+$('#btnZone').addEventListener('click', async () => {
+  let b = geo.getBounds();
+  const c = b.getCenter();
+  const kmLat = 1 / 110.574, kmLon = 1 / (111.32 * Math.cos((c.lat * Math.PI) / 180));
+  const maxKm = 7;
+  let s = b.getSouth(), n = b.getNorth(), w = b.getWest(), e = b.getEast();
+  if ((n - s) / kmLat > maxKm) { s = c.lat - (maxKm / 2) * kmLat; n = c.lat + (maxKm / 2) * kmLat; }
+  if ((e - w) / kmLon > maxKm) { w = c.lng - (maxKm / 2) * kmLon; e = c.lng + (maxKm / 2) * kmLon; }
+  S.bbox = { s, w, n, e };
+  if (!S.origin || !H) S.origin = { lat0: (s + n) / 2, lon0: (w + e) / 2 };
+  save();
+  try {
+    busy('Téléchargement des données OSM…');
+    const osm = await fetchOverpass(S.bbox, (m) => busy(m));
+    await idbSet('osm', osm);
+    busy('Construction de la grille de terrain…');
+    await buildGridFromOSM(osm);
+    toast(`Zone prête : ${osm.elements.length} objets OSM`);
+  } catch (err) {
+    toast('Erreur : ' + err.message, 5000);
+  } finally {
+    busy(null);
+  }
+});
+
+$('#chkGrid').addEventListener('change', refreshLayers);
+
+// Préchargement des tuiles IGN Plan de la zone (z12 à z17) pour l'usage hors ligne.
+$('#btnTiles').addEventListener('click', async () => {
+  if (!S.bbox) return toast('Télécharge d’abord la zone');
+  const urls = [];
+  const tpl = IGN('GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2', 'image/png');
+  for (let z = 12; z <= 17; z++) {
+    const t1 = geo.project([S.bbox.n, S.bbox.w], z).divideBy(256).floor();
+    const t2 = geo.project([S.bbox.s, S.bbox.e], z).divideBy(256).floor();
+    for (let x = t1.x; x <= t2.x; x++) for (let y = t1.y; y <= t2.y; y++) urls.push(tpl.replace('{z}', z).replace('{x}', x).replace('{y}', y));
+  }
+  const cache = await caches.open('tiles-v1');
+  let done = 0, fail = 0;
+  busy(`Fonds hors ligne : 0 / ${urls.length}`);
+  const queue = urls.slice();
+  await Promise.all(Array.from({ length: 6 }, async () => {
+    while (queue.length) {
+      const u = queue.shift();
+      try {
+        if (!(await cache.match(u))) {
+          const r = await fetch(u, { mode: 'cors' });
+          if (r.ok) await cache.put(u, r); else fail++;
+        }
+      } catch { fail++; }
+      done++;
+      if (done % 20 === 0) busy(`Fonds hors ligne : ${done} / ${urls.length}`);
+    }
+  }));
+  busy(null);
+  toast(`${urls.length - fail} tuiles en cache${fail ? `, ${fail} échecs` : ''}`);
+});
+
+// ---------------------------------------------------------------- 2. PHOTO + CALAGE
+async function setPhotoBlob(blob, w, h) {
+  if (photoURL) URL.revokeObjectURL(photoURL);
+  photoURL = URL.createObjectURL(blob);
+  if (photoLayer) photo.removeLayer(photoLayer);
+  const bounds = L.latLngBounds([[-h, 0], [0, w]]);
+  photoLayer = L.imageOverlay(photoURL, bounds).addTo(photo);
+  photo.setMaxBounds(bounds.pad(0.5));
+  photo.fitBounds(bounds);
+  if (overlay && geo.hasLayer(overlay)) geo.removeLayer(overlay);
+  overlay = new ProjectiveImage();
+  Object.assign(overlay, { url: photoURL, w, h, opacity: S.opacity });
+}
+
+async function loadImage(file) {
+  const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
+  const MAX = 4096;
+  const k = Math.min(1, MAX / Math.max(bmp.width, bmp.height));
+  const w = Math.round(bmp.width * k), h = Math.round(bmp.height * k);
+  const cv = document.createElement('canvas');
+  cv.width = w; cv.height = h;
+  cv.getContext('2d').drawImage(bmp, 0, 0, w, h);
+  const blob = await new Promise((r) => cv.toBlob(r, 'image/jpeg', 0.9));
+  return { blob, w, h };
+}
+
+$('#filePhoto').addEventListener('change', async (e) => {
+  const f = e.target.files[0];
+  if (!f) return;
+  busy('Chargement de la photo…');
+  try {
+    const { blob, w, h } = await loadImage(f);
+    await idbSet('photo', blob);
+    const hadData = S.cal.length || S.controls.length;
+    S.photo = { w, h };
+    S.cal = []; S.controls = []; S.start = null; S.finish = null; S.plan = null;
+    H = Hinv = null;
+    save();
+    await setPhotoBlob(blob, w, h);
+    refreshLayers();
+    toast(hadData ? 'Nouvelle photo : calage et balises remis à zéro' : 'Photo chargée');
+  } catch (err) {
+    toast('Photo illisible : ' + err.message, 5000);
+  } finally {
+    busy(null);
+    e.target.value = '';
+  }
+});
+
+function recomputeH() {
+  H = Hinv = null;
+  if (S.cal.length >= 3) {
+    ensureProj();
+    try {
+      const t = computeTransform(S.cal.map((c) => c.img), S.cal.map((c) => proj.toXY(c.geo[0], c.geo[1])));
+      H = t.H; Hinv = t.Hinv;
+      S._res = t.residuals; S._rms = t.rms; S._kind = t.kind;
+    } catch (err) {
+      S._res = null;
+      toast(err.message);
+    }
+  }
+  if (overlay) overlay._update && overlay._map && overlay._update();
+}
+
+const calIcon = (n, pend) => L.divIcon({ className: '', html: `<div class="mk mk-cal${pend ? ' pending' : ''}">${n}</div>`, iconSize: [22, 22] });
+function drawCal() {
+  S.cal.forEach((c, i) => {
+    const mi = L.marker(imgToLL(c.img), { icon: calIcon(i + 1), draggable: true }).addTo(calImgLayer);
+    mi.on('dragend', () => { c.img = llToImg(mi.getLatLng()); afterCal(); });
+    const mg = L.marker(c.geo, { icon: calIcon(i + 1), draggable: true }).addTo(calGeoLayer);
+    mg.on('dragend', () => { const ll = mg.getLatLng(); c.geo = [ll.lat, ll.lng]; afterCal(); });
+  });
+  if (pendingCal) L.marker(imgToLL(pendingCal), { icon: calIcon(S.cal.length + 1, true) }).addTo(calImgLayer);
+}
+function afterCal() {
+  recomputeH();
+  save();
+  refreshLayers();
+}
+
+photo.on('click', (e) => {
+  if (!S.photo) return toast('Prends d’abord la photo du plan');
+  if (currentTab === 'calage') {
+    pendingCal = llToImg(e.latlng);
+    refreshLayers();
+    toast('Maintenant touche le même endroit sur la carte (en bas)');
+  } else if (currentTab === 'balises') {
+    addControlAt(llToImg(e.latlng));
+  }
+});
+geo.on('click', (e) => {
+  if (currentTab !== 'calage') return;
+  if (!pendingCal) return toast('Touche d’abord un repère sur la photo (en haut)');
+  ensureProj();
+  S.cal.push({ img: pendingCal, geo: [e.latlng.lat, e.latlng.lng] });
+  pendingCal = null;
+  afterCal();
+});
+$('#btnCalUndo').addEventListener('click', () => {
+  if (pendingCal) pendingCal = null; else S.cal.pop();
+  afterCal();
+});
+$('#btnCalClear').addEventListener('click', () => {
+  if (!S.cal.length) return;
+  S.cal = []; pendingCal = null;
+  afterCal();
+});
+
+// ---------------------------------------------------------------- 3. BALISES
+let tool = 'c1', editing = null;
+$$('#ctlTools button').forEach((b) =>
+  b.addEventListener('click', () => {
+    tool = b.dataset.tool;
+    $$('#ctlTools button').forEach((x) => x.classList.toggle('sel', x === b));
+  })
+);
+const nextNum = () => Math.max(30, ...S.controls.map((c) => c.num || 0)) + 1;
+function addControlAt(img) {
+  if (tool === 'pan') return;
+  if (tool === 'start') S.start = { img };
+  else if (tool === 'finish') S.finish = { img };
+  else {
+    const c = { id: 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), num: nextNum(), score: tool === 'c5' ? 5 : 1, img };
+    S.controls.push(c);
+    openEdit(c);
+  }
+  S.plan = null;
+  save();
+  refreshLayers();
+}
+function openEdit(c) {
+  editing = c;
+  $('#ctlEdit').classList.remove('hidden');
+  $('#ctlNum').value = c.num;
+  $('#ctlScore').value = String(c.score);
+}
+$('#ctlOk').addEventListener('click', () => {
+  if (!editing) return;
+  editing.num = parseInt($('#ctlNum').value, 10) || editing.num;
+  editing.score = parseInt($('#ctlScore').value, 10);
+  editing = null;
+  $('#ctlEdit').classList.add('hidden');
+  S.plan = null;
+  save();
+  refreshLayers();
+});
+$('#ctlDel').addEventListener('click', () => {
+  if (!editing) return;
+  S.controls = S.controls.filter((c) => c !== editing);
+  editing = null;
+  $('#ctlEdit').classList.add('hidden');
+  S.plan = null;
+  save();
+  refreshLayers();
+});
+
+function ctlIcon(c, extra = '') {
+  return L.divIcon({ className: '', html: `<div class="mk mk-ctl${c.score === 5 ? ' five' : ''}${extra}">${c.num}</div>`, iconSize: c.score === 5 ? [34, 34] : [30, 30] });
+}
+const startIcon = L.divIcon({ className: '', html: '<div class="mk-start"></div>', iconSize: [30, 26], iconAnchor: [15, 17] });
+const finishIcon = L.divIcon({ className: '', html: '<div class="mk mk-finish"></div>', iconSize: [30, 30] });
+
+function drawCtlImg() {
+  const draggable = currentTab === 'balises';
+  for (const c of S.controls) {
+    const m = L.marker(imgToLL(c.img), { icon: ctlIcon(c), draggable }).addTo(ctlImgLayer);
+    m.on('click', () => currentTab === 'balises' && openEdit(c));
+    m.on('dragend', () => { c.img = llToImg(m.getLatLng()); S.plan = null; save(); });
+  }
+  if (S.start) {
+    const m = L.marker(imgToLL(S.start.img), { icon: startIcon, draggable }).addTo(ctlImgLayer);
+    m.on('dragend', () => { S.start.img = llToImg(m.getLatLng()); save(); });
+  }
+  if (S.finish) {
+    const m = L.marker(imgToLL(S.finish.img), { icon: finishIcon, draggable }).addTo(ctlImgLayer);
+    m.on('dragend', () => { S.finish.img = llToImg(m.getLatLng()); save(); });
+  }
+}
+
+function drawCtlGeo() {
+  ctlGeoLayer.clearLayers();
+  if (!H || !(currentTab === 'plan' || currentTab === 'course' || currentTab === 'calage')) return;
+  const inPlan = new Set(S.plan ? S.plan.order : []);
+  const visited = new Set(S.race.visited);
+  for (const c of S.controls) {
+    let extra = '';
+    if (visited.has(c.id)) extra += ' done';
+    if (S.plan && !inPlan.has(c.id)) extra += ' skip';
+    if (c.id === S.race.target && currentTab === 'course') extra += ' next';
+    const m = L.marker(imgToGeo(c.img), { icon: ctlIcon(c, extra) }).addTo(ctlGeoLayer);
+    m.on('click', () => {
+      if (currentTab !== 'course') return;
+      S.race.target = c.id;
+      currentLeg = null;
+      save();
+      refreshLayers();
+    });
+  }
+  if (S.start) L.marker(imgToGeo(S.start.img), { icon: startIcon, interactive: false }).addTo(ctlGeoLayer);
+  if (S.finish) L.marker(imgToGeo(S.finish.img), { icon: finishIcon, interactive: false }).addTo(ctlGeoLayer);
+}
+
+// ---------------------------------------------------------------- 4. PLAN
+const finishImg = () => (S.finish || S.start).img;
+
+function bindSettings() {
+  const map = [['#setDuration', 'duration', S], ['#setMargin', 'margin', S], ['#setPace', 'pace', S.settings], ['#setCtl', 'controlTime', S.settings], ['#setNight', 'night', S.settings]];
+  for (const [sel, key, obj] of map) {
+    const el = $(sel);
+    el.value = obj[key];
+    el.addEventListener('change', () => {
+      obj[key] = parseFloat(el.value);
+      if (sel === '#setNight') $('#nightVal').textContent = '×' + obj[key];
+      save();
+    });
+  }
+  $('#nightVal').textContent = '×' + S.settings.night;
+  $('#setPlanMode').value = S.planMode;
+  $('#setPlanMode').addEventListener('change', (e) => { S.planMode = e.target.value; save(); });
+}
+
+function checkReady(needStart = true) {
+  if (!gridInfo) { toast('Télécharge d’abord la zone (onglet 1)'); return false; }
+  if (!H) { toast('Cale d’abord la photo (onglet 2, 4 points)'); return false; }
+  if (needStart && !S.start) { toast('Place le départ (onglet 3)'); return false; }
+  if (!S.controls.length) { toast('Place les balises (onglet 3)'); return false; }
+  return true;
+}
+
+// Nœuds : 0 = départ, 1 = arrivée, 2.. = balises
+async function computeMatrix() {
+  const pts = [imgToXY(S.start.img), imgToXY(finishImg()), ...S.controls.map((c) => imgToXY(c.img))];
+  const isControl = [false, false, ...S.controls.map(() => true)];
+  const T = await call('matrix', { points: pts, isControl, settings: S.settings, mode: 'mixte' }, (p) => busy(`Calcul des temps entre balises… ${Math.round(p * 100)} %`));
+  return { nodes: ['start', 'finish', ...S.controls.map((c) => c.id)], T };
+}
+
+async function routeLegs(order, fromXY) {
+  // order : ids de balises ; départ = fromXY (ou départ), arrivée = arrivée
+  const seq = [fromXY || imgToXY(S.start.img), ...order.map((id) => imgToXY(S.controls.find((c) => c.id === id).img)), imgToXY(finishImg())];
+  const legs = [];
+  for (let k = 1; k < seq.length; k++) {
+    busy(`Tracé des itinéraires ${k} / ${seq.length - 1}…`);
+    try {
+      const r = await call('route', { mode: S.planMode, from: seq[k - 1], to: seq[k], settings: S.settings });
+      legs.push({ pts: r.pts.map(xyToLL), min: r.minutes, len: r.lengthM });
+    } catch {
+      legs.push({ pts: [xyToLL(seq[k - 1]), xyToLL(seq[k])], min: NaN, len: distXY(seq[k - 1], seq[k]) });
+    }
+  }
+  return legs;
+}
+
+$('#btnPlan').addEventListener('click', async () => {
+  if (!checkReady()) return;
+  try {
+    busy('Calcul des temps entre balises…');
+    const { nodes, T } = await computeMatrix();
+    const scores = nodes.map((id) => S.controls.find((c) => c.id === id)?.score || 0);
+    busy('Optimisation du circuit…');
+    const budget = S.duration - S.margin;
+    const res = await call('optimize', { T, scores, start: 0, finish: 1, budget, visited: [] });
+    const order = res.route.slice(1, -1).map((i) => nodes[i]);
+    const legs = await routeLegs(order);
+    S.plan = { nodes, T, order, time: res.time, score: res.score, legs };
+    S.race.visited = [];
+    S.race.target = order[0] || null;
+    save();
+    refreshLayers();
+    toast(`${res.score} pts en ${fmtMin(res.time)}`);
+  } catch (err) {
+    toast('Erreur : ' + err.message, 5000);
+  } finally {
+    busy(null);
+  }
+});
+
+function drawPlan() {
+  if (!S.plan || !S.plan.legs) return;
+  S.plan.legs.forEach((l, i) => {
+    L.polyline(l.pts, { color: '#f0883e', weight: currentTab === 'course' ? 3 : 4, opacity: 0.85, dashArray: currentTab === 'course' ? '6 6' : null, interactive: false }).addTo(planLayer);
+    if (currentTab === 'plan' && l.pts.length > 1) {
+      const mid = l.pts[Math.floor(l.pts.length / 2)];
+      L.marker(mid, { icon: L.divIcon({ className: '', html: `<div style="color:#f0883e;font-weight:700;text-shadow:0 0 3px #000">${i + 1}</div>`, iconSize: [16, 16] }), interactive: false }).addTo(planLayer);
+    }
+  });
+}
+
+function renderPlanList() {
+  const ol = $('#planList');
+  ol.innerHTML = '';
+  if (!S.plan) { $('#planInfo').innerHTML = ''; return; }
+  const visited = new Set(S.race.visited);
+  let cum = 0;
+  S.plan.order.forEach((id, i) => {
+    const c = S.controls.find((x) => x.id === id);
+    if (!c) return;
+    const leg = S.plan.legs[i];
+    cum += leg ? leg.min + S.settings.controlTime : 0;
+    const li = document.createElement('li');
+    li.className = (visited.has(id) ? 'done ' : '') + (c.score === 5 ? 'five' : '');
+    li.textContent = `${c.num} (${c.score} pt${c.score > 1 ? 's' : ''}) · ${leg ? fmtM(leg.len) + ' · ' + fmtMin(leg.min) : ''} · cumul ${fmtMin(cum)}`;
+    ol.appendChild(li);
+  });
+  const last = S.plan.legs[S.plan.order.length];
+  if (last) cum += last.min;
+  const li = document.createElement('li');
+  li.textContent = `Arrivée · ${fmtM(last ? last.len : 0)} · total ${fmtMin(cum)}`;
+  ol.appendChild(li);
+  const skipped = S.controls.filter((c) => !S.plan.order.includes(c.id) && !visited.has(c.id));
+  const total = S.controls.reduce((a, c) => a + c.score, 0);
+  const dist = S.plan.legs.reduce((a, l) => a + l.len, 0);
+  $('#planInfo').innerHTML = `<b>${S.plan.score} / ${total} pts</b> · ${S.plan.order.length} balises · ${fmtM(dist)} · estimé <b>${fmtMin(S.plan.time)}</b> (budget ${S.duration - S.margin} min)` +
+    (skipped.length ? `<br>Laissées : ${skipped.map((c) => c.num + (c.score === 5 ? '★' : '')).join(', ')}` : '');
+}
+
+// ---------------------------------------------------------------- 5. COURSE
+$$('#modeSeg button').forEach((b) => {
+  b.classList.toggle('sel', b.dataset.mode === S.mode);
+  b.addEventListener('click', () => {
+    S.mode = b.dataset.mode;
+    $$('#modeSeg button').forEach((x) => x.classList.toggle('sel', x === b));
+    save();
+    if (currentLeg) $('#btnGo').click();
+  });
+});
+
+function elapsedMin() {
+  return S.race.startTime ? (Date.now() - S.race.startTime) / 60000 : 0;
+}
+
+function currentXY() {
+  if (gps && proj) return proj.toXY(gps.lat, gps.lon);
+  // sans GPS : dernière balise pointée, sinon départ
+  const last = S.race.visited[S.race.visited.length - 1];
+  const c = last && S.controls.find((x) => x.id === last);
+  if (c) return imgToXY(c.img);
+  return S.start ? imgToXY(S.start.img) : null;
+}
+
+function targetCtl() {
+  return S.controls.find((c) => c.id === S.race.target) || null;
+}
+
+$('#btnGo').addEventListener('click', async () => {
+  if (!checkReady(false)) return;
+  const t = targetCtl();
+  if (!t) return toast('Touche une balise sur la carte pour la choisir');
+  const from = currentXY();
+  if (!from) return toast('Pas de position GPS');
+  try {
+    busy('Calcul de l’itinéraire…');
+    const r = await call('route', { mode: S.mode, from, to: imgToXY(t.img), settings: S.settings });
+    currentLeg = { target: t.id, mode: S.mode, pts: r.pts.map(xyToLL), min: r.minutes, len: r.lengthM, blocked: r.blocked };
+    refreshLayers();
+    if (r.blocked) toast('Attention : la ligne droite traverse un obstacle (eau, bâtiment…)', 4000);
+  } catch (err) {
+    toast('Erreur : ' + err.message, 4000);
+  } finally {
+    busy(null);
+  }
+});
+
+function drawLeg() {
+  if (!currentLeg) return;
+  L.polyline(currentLeg.pts, { color: '#00e5ff', weight: 6, opacity: 0.9, interactive: false }).addTo(legLayer);
+}
+
+$('#btnPunch').addEventListener('click', () => {
+  const t = targetCtl();
+  if (!t) return;
+  if (!S.race.visited.includes(t.id)) S.race.visited.push(t.id);
+  const next = S.plan ? S.plan.order.find((id) => !S.race.visited.includes(id)) : null;
+  S.race.target = next || null;
+  currentLeg = null;
+  save();
+  refreshLayers();
+  toast(`${t.num} pointée ✓${next ? ' · suivante : ' + S.controls.find((c) => c.id === next).num : ' · direction arrivée'}`);
+});
+
+$('#btnReplan').addEventListener('click', async () => {
+  if (!checkReady()) return;
+  const from = currentXY();
+  try {
+    busy('Ré-optimisation depuis ta position…');
+    if (!S.plan || !S.plan.T) {
+      const m = await computeMatrix();
+      S.plan = { ...(S.plan || {}), nodes: m.nodes, T: m.T, order: [], legs: [] };
+    }
+    const { nodes } = S.plan;
+    // nouvelle matrice : nœud 0 = position actuelle (remplace le départ)
+    const pts = [from, imgToXY(finishImg()), ...S.controls.map((c) => imgToXY(c.img))];
+    const T0 = await call('matrix', { points: pts, isControl: [false, false, ...S.controls.map(() => true)], settings: S.settings, mode: 'mixte' }, (p) => busy(`Temps entre balises… ${Math.round(p * 100)} %`));
+    const ids = ['pos', 'finish', ...S.controls.map((c) => c.id)];
+    const scores = ids.map((id) => S.controls.find((c) => c.id === id)?.score || 0);
+    const visitedIdx = ids.map((id, i) => (S.race.visited.includes(id) ? i : -1)).filter((i) => i >= 0);
+    const budget = S.duration - S.margin - elapsedMin();
+    const res = await call('optimize', { T: T0, scores, start: 0, finish: 1, budget, visited: visitedIdx });
+    const order = res.route.slice(1, -1).map((i) => ids[i]);
+    const legs = await routeLegs(order, from);
+    S.plan = { nodes, T: S.plan.T, order: [...S.race.visited, ...order], time: res.time, score: res.score, legs: [...S.race.visited.map(() => ({ pts: [], min: 0, len: 0 })), ...legs] };
+    S.race.target = order[0] || null;
+    currentLeg = null;
+    save();
+    refreshLayers();
+    toast(`Plan mis à jour : +${res.score} pts en ${fmtMin(res.time)} (reste ${fmtMin(budget)})`, 4000);
+  } catch (err) {
+    toast('Erreur : ' + err.message, 5000);
+  } finally {
+    busy(null);
+  }
+});
+
+function download(name, text) {
+  const blob = new Blob([text], { type: 'application/gpx+xml' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+}
+const llToXYarr = (p) => proj.toXY(p[0], p[1]);
+const denseLL = (pts) => densify(pts.map(llToXYarr), 15).map(xyToLL);
+
+$('#btnGpxLeg').addEventListener('click', () => {
+  if (!currentLeg) return toast('Calcule d’abord un itinéraire');
+  const t = S.controls.find((c) => c.id === currentLeg.target);
+  const ll = imgToGeo(t.img);
+  const name = `Vers ${t.num} (${currentLeg.mode})`;
+  download(`balise-${t.num}-${currentLeg.mode}.gpx`, buildGPX(name, [{ name, pts: denseLL(currentLeg.pts) }], [{ name: `${t.num} (${t.score} pt)`, lat: ll.lat, lon: ll.lng }]));
+});
+
+$('#btnGpxPlan').addEventListener('click', () => {
+  if (!S.plan || !S.plan.legs) return toast('Calcule d’abord le circuit');
+  const all = [];
+  for (const l of S.plan.legs) for (const p of l.pts) all.push(p);
+  const wpts = S.plan.order.map((id, i) => {
+    const c = S.controls.find((x) => x.id === id);
+    const ll = imgToGeo(c.img);
+    return { name: `${String(i + 1).padStart(2, '0')}-${c.num}${c.score === 5 ? '*' : ''}`, lat: ll.lat, lon: ll.lng, desc: `${c.score} pt` };
+  });
+  const f = imgToGeo(finishImg());
+  wpts.push({ name: 'Arrivee', lat: f.lat, lon: f.lng });
+  download('megalonight-circuit.gpx', buildGPX('Megalonight circuit', [{ name: 'Circuit', pts: denseLL(all) }], wpts));
+});
+
+$('#btnStart').addEventListener('click', () => {
+  if (S.race.startTime && !confirm('Relancer le chrono à zéro ?')) return;
+  S.race.startTime = Date.now();
+  save();
+  toast('Chrono lancé');
+});
+
+$('#rngOpacity').value = S.opacity;
+$('#rngOpacity').addEventListener('input', (e) => {
+  S.opacity = parseFloat(e.target.value);
+  overlay && overlay.setOpacity(S.opacity);
+  save();
+});
+
+let wakeLock = null;
+$('#chkWake').addEventListener('change', async (e) => {
+  try {
+    if (e.target.checked) wakeLock = await navigator.wakeLock.request('screen');
+    else { wakeLock && wakeLock.release(); wakeLock = null; }
+  } catch { toast('Écran allumé non disponible'); }
+});
+document.addEventListener('visibilitychange', async () => {
+  if (document.visibilityState === 'visible' && $('#chkWake').checked) {
+    try { wakeLock = await navigator.wakeLock.request('screen'); } catch { /* ignoré */ }
+  }
+});
+
+// ---------------------------------------------------------------- GPS
+if ('geolocation' in navigator) {
+  navigator.geolocation.watchPosition(
+    (p) => {
+      gps = { lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy };
+      gpsMarker.setLatLng([gps.lat, gps.lon]);
+      gpsCircle.setLatLng([gps.lat, gps.lon]).setRadius(gps.acc);
+      if (!geo.hasLayer(gpsMarker)) { gpsMarker.addTo(geo); gpsCircle.addTo(geo); }
+      $('#gpsInfo').textContent = `GPS ±${Math.round(gps.acc)} m`;
+      if (currentTab === 'course' && $('#chkFollow').checked) geo.panTo([gps.lat, gps.lon], { animate: false });
+      updateHud();
+    },
+    (err) => { $('#gpsInfo').textContent = 'GPS ✕'; console.warn(err); },
+    { enableHighAccuracy: true, maximumAge: 2000, timeout: 20000 }
+  );
+}
+
+// ---------------------------------------------------------------- infos / HUD / chrono
+function updateHud() {
+  const t = targetCtl();
+  if (!t || !H) { $('#hudTarget').textContent = S.plan ? 'Plus de balise prévue : direction arrivée' : 'Choisis une balise (touche-la sur la carte)'; $('#hudLeg').textContent = ''; return; }
+  const from = currentXY();
+  const to = imgToXY(t.img);
+  let txt = `→ ${t.num} (${t.score} pt${t.score > 1 ? 's' : ''})`;
+  if (from) txt += ` · ${fmtM(distXY(from, to))} · Az ${Math.round(bearingXY(from, to))}°`;
+  $('#hudTarget').textContent = txt;
+  $('#hudLeg').textContent = currentLeg && currentLeg.target === t.id ? `${currentLeg.mode} : ${fmtM(currentLeg.len)} · ~${fmtMin(currentLeg.min)}${currentLeg.blocked ? ' · ⚠ obstacle sur la ligne droite' : ''}` : '';
+}
+
+function updateInfos() {
+  // zone
+  $('#zoneInfo').innerHTML = gridInfo
+    ? `Zone prête : grille ${gridInfo.W}×${gridInfo.H} (5 m), ${gridInfo.features} objets OSM. ` +
+      (gridInfo.elev && gridInfo.elev.ok ? `Relief : ${Math.round(gridInfo.elev.min)} à ${Math.round(gridInfo.elev.max)} m.` : 'Relief indisponible (terrain supposé plat).')
+    : S.bbox ? 'Zone définie, données en cours de chargement…' : 'Aucune zone téléchargée.';
+  // calage
+  if (currentTab === 'calage') {
+    let txt = !S.photo ? 'Commence par prendre la photo du plan.' : `${S.cal.length} point(s) de calage. `;
+    if (S.photo && S._res && H) {
+      txt += `Écart moyen <b>${S._rms.toFixed(1)} m</b> (${S._kind}) : ` + S._res.map((r, i) => `${i + 1}:${r.toFixed(0)} m`).join(' · ');
+      if (S.cal.length < 4) txt += ' — ajoute un 4e point pour corriger la perspective.';
+      else if (S._rms > 25) txt += ' — écart élevé : vérifie le point le plus faux.';
+    } else if (S.photo) txt += 'Touche un repère sur la photo, puis le même sur la carte.';
+    $('#calInfo').innerHTML = txt;
+  }
+  // balises
+  const pts = S.controls.reduce((a, c) => a + c.score, 0);
+  const n5 = S.controls.filter((c) => c.score === 5).length;
+  $('#ctlInfo').innerHTML = `${S.controls.length} balises (${n5} à 5 pts) = <b>${pts} pts</b> · départ ${S.start ? '✓' : '✕'} · arrivée ${S.finish ? '✓' : '= départ'}`;
+  renderPlanList();
+  updateHud();
+}
+
+setInterval(() => {
+  const rem = S.duration - elapsedMin();
+  const el = $('#chrono');
+  el.textContent = (rem < 0 ? '-' : '') + fmtMin(Math.abs(rem)).padStart(4, '0');
+  el.classList.toggle('late', rem < 0);
+}, 1000);
+
+// ---------------------------------------------------------------- démarrage
+(async function init() {
+  bindSettings();
+  if (S.origin) proj = makeProjection(S.origin.lat0, S.origin.lon0);
+  try {
+    const blob = await idbGet('photo');
+    if (blob && S.photo) await setPhotoBlob(blob, S.photo.w, S.photo.h);
+  } catch (e) { console.warn(e); }
+  recomputeH();
+  showTab(localStorage.getItem('megalonav_tab') || 'zone');
+  try {
+    const osm = await idbGet('osm');
+    if (osm && S.bbox) {
+      busy('Préparation de la grille de terrain…');
+      await buildGridFromOSM(osm);
+    }
+  } catch (e) { toast('Erreur grille : ' + e.message); } finally { busy(null); }
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+})();
+
+// Exposé pour les tests automatiques
+window.__mn = { S, geo, photo, get H() { return H; }, get gridInfo() { return gridInfo; }, imgToGeo, call, CLASS_LABELS };

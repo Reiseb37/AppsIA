@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0d1117">
+  <title>Megalo-Nav</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <header>
+    <span class="brand">Megalo-Nav</span>
+    <span id="chrono" class="chrono">3:00:00</span>
+    <span id="gpsInfo" class="gps">GPS —</span>
+  </header>
+
+  <main>
+    <!-- 1. ZONE -->
+    <section id="tab-zone" class="tab">
+      <div class="slot geo"></div>
+      <div class="panel">
+        <p class="hint">Avant la course, avec du réseau : cadre la zone de course sur la carte (≈ 6 × 5 km max), puis télécharge.</p>
+        <div class="row">
+          <button id="btnZone" class="primary">Télécharger la zone visible</button>
+          <button id="btnTiles">Fonds hors ligne</button>
+        </div>
+        <div class="row">
+          <label class="chk"><input type="checkbox" id="chkGrid"> Voir la grille de terrain</label>
+        </div>
+        <div id="zoneInfo" class="info"></div>
+      </div>
+    </section>
+
+    <!-- 2. CALAGE -->
+    <section id="tab-calage" class="tab">
+      <div class="slot photo half"></div>
+      <div class="slot geo half"></div>
+      <div class="panel compact">
+        <div class="row">
+          <label class="file primary">📷 Photo du plan<input type="file" id="filePhoto" accept="image/*" capture="environment"></label>
+          <button id="btnCalUndo">↶ Point</button>
+          <button id="btnCalClear">Tout effacer</button>
+        </div>
+        <div id="calInfo" class="info">Touche un repère net sur la photo (haut), puis le même endroit sur la carte (bas). 4 à 6 points bien répartis.</div>
+      </div>
+    </section>
+
+    <!-- 3. BALISES -->
+    <section id="tab-balises" class="tab">
+      <div class="slot photo"></div>
+      <div class="panel compact">
+        <div class="row tools" id="ctlTools">
+          <button data-tool="start">▲ Départ</button>
+          <button data-tool="c1" class="sel">○ 1 pt</button>
+          <button data-tool="c5">◎ 5 pts</button>
+          <button data-tool="finish">◉ Arrivée</button>
+          <button data-tool="pan">✋</button>
+        </div>
+        <div id="ctlInfo" class="info"></div>
+        <div id="ctlEdit" class="edit hidden">
+          <span>Balise</span>
+          <input id="ctlNum" type="number" inputmode="numeric">
+          <select id="ctlScore"><option value="1">1 pt</option><option value="5">5 pts</option></select>
+          <button id="ctlDel" class="danger">Suppr.</button>
+          <button id="ctlOk" class="primary">OK</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. PLAN -->
+    <section id="tab-plan" class="tab">
+      <div class="slot geo"></div>
+      <div class="panel">
+        <div class="grid2">
+          <label>Durée (min)<input id="setDuration" type="number" step="5"></label>
+          <label>Marge sécurité (min)<input id="setMargin" type="number" step="1"></label>
+          <label>Allure chemin (min/km)<input id="setPace" type="number" step="0.1"></label>
+          <label>Temps par poste (min)<input id="setCtl" type="number" step="0.1"></label>
+          <label>Pénalité hors chemin la nuit<input id="setNight" type="range" min="0.6" max="2.5" step="0.1"><span id="nightVal"></span></label>
+          <label>Itinéraires du plan<select id="setPlanMode"><option value="mixte">Mixte</option><option value="chemins">Chemins</option></select></label>
+        </div>
+        <div class="row">
+          <button id="btnPlan" class="primary">Calculer le circuit optimal</button>
+          <button id="btnGpxPlan">GPX circuit</button>
+        </div>
+        <div id="planInfo" class="info"></div>
+        <ol id="planList" class="plan"></ol>
+      </div>
+    </section>
+
+    <!-- 5. COURSE -->
+    <section id="tab-course" class="tab">
+      <div class="slot geo full"></div>
+      <div class="hud">
+        <div id="hudTarget" class="target">Choisis une balise (touche-la sur la carte)</div>
+        <div id="hudLeg" class="leg"></div>
+      </div>
+      <div class="panel compact">
+        <div class="row seg" id="modeSeg">
+          <button data-mode="direct">Direct</button>
+          <button data-mode="mixte" class="sel">Mixte</button>
+          <button data-mode="chemins">Chemins</button>
+        </div>
+        <div class="row">
+          <button id="btnGo" class="primary">Itinéraire</button>
+          <button id="btnPunch">✓ Pointée</button>
+          <button id="btnReplan">Ré-optimiser</button>
+          <button id="btnGpxLeg">GPX</button>
+        </div>
+        <div class="row small">
+          <button id="btnStart">▶ Départ chrono</button>
+          <label class="chk"><input type="checkbox" id="chkFollow" checked> Suivre</label>
+          <label class="chk"><input type="checkbox" id="chkWake"> Écran allumé</label>
+          <label class="chk">Plan<input type="range" id="rngOpacity" min="0" max="1" step="0.05"></label>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <nav id="tabs">
+    <button data-tab="zone">1 Zone</button>
+    <button data-tab="calage">2 Calage</button>
+    <button data-tab="balises">3 Balises</button>
+    <button data-tab="plan">4 Plan</button>
+    <button data-tab="course">5 Course</button>
+  </nav>
+
+  <div id="hidden" style="display:none">
+    <div id="geomap" class="map"></div>
+    <div id="photomap" class="map"></div>
+  </div>
+  <div id="toast"></div>
+  <div id="busy" class="hidden"><div class="spinner"></div><div id="busyText"></div></div>
+
+  <script src="vendor/leaflet/leaflet.js"></script>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

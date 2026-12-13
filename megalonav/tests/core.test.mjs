@@ -1,0 +1,180 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { computeTransform, applyH } from '../js/core/homography.js';
+import { makeProjection, bearingXY } from '../js/core/geo.js';
+import { C, costTable, DEFAULT_SETTINGS } from '../js/core/costs.js';
+import { buildGrid, downsample } from '../js/core/raster.js';
+import { costGrid, routeAStar, costsFrom, minOf, lineCost } from '../js/core/route.js';
+import { optimize, evaluate } from '../js/core/optimizer.js';
+import { buildGPX } from '../js/core/gpx.js';
+import { classify, stitchRings, osmToFeatures } from '../js/core/osm.js';
+
+test('homographie : retrouve une transformation projective exacte', () => {
+  const Htrue = [0.9, 0.1, 100, -0.05, 1.1, 50, 1e-5, 2e-5, 1];
+  const src = [[0, 0], [4000, 0], [4000, 3000], [0, 3000], [2000, 1500], [500, 2500]];
+  const dst = src.map((p) => applyH(Htrue, p));
+  const t = computeTransform(src, dst);
+  assert.ok(t.rms < 1e-6, 'rms ' + t.rms);
+  const q = applyH(t.H, [1234, 567]);
+  const r = applyH(Htrue, [1234, 567]);
+  assert.ok(Math.hypot(q[0] - r[0], q[1] - r[1]) < 1e-6);
+  const back = applyH(t.Hinv, r);
+  assert.ok(Math.hypot(back[0] - 1234, back[1] - 567) < 1e-6);
+});
+
+test('homographie : 3 points -> affine, bruit -> résidus', () => {
+  const t = computeTransform([[0, 0], [10, 0], [0, 10]], [[5, 5], [25, 5], [5, 25]]);
+  assert.equal(t.kind, 'affine');
+  const p = applyH(t.H, [5, 5]);
+  assert.ok(Math.abs(p[0] - 15) < 1e-9 && Math.abs(p[1] - 15) < 1e-9);
+  const t2 = computeTransform([[0, 0], [10, 0], [10, 10], [0, 10], [5, 5]], [[0, 0], [10, 0], [10, 10], [0, 10], [5.5, 5]]);
+  assert.ok(t2.rms > 0.05 && t2.rms < 1);
+});
+
+test('projection locale et azimut', () => {
+  const p = makeProjection(47.26, 0.4);
+  const [x, y] = p.toXY(47.27, 0.41);
+  assert.ok(Math.abs(y - 1105.7) < 1 && Math.abs(x - 755) < 5);
+  const [la, lo] = p.toLatLon(x, y);
+  assert.ok(Math.abs(la - 47.27) < 1e-9 && Math.abs(lo - 0.41) < 1e-9);
+  assert.equal(Math.round(bearingXY([0, 0], [10, 0])), 90);
+  assert.equal(Math.round(bearingXY([0, 0], [0, -10])), 180);
+});
+
+// Terrain synthétique 1000 x 1000 m : forêt partout, un chemin en "U" par le bord,
+// une rivière horizontale avec un pont, un bâtiment.
+function scene() {
+  const feats = [
+    { kind: 'area', cls: C.FOREST, prio: 10, rings: [[[0, 0], [1000, 0], [1000, 1000], [0, 1000]]] },
+    { kind: 'area', cls: C.BUILDING, prio: 40, rings: [[[400, 100], [600, 100], [600, 200], [400, 200]]] },
+    { kind: 'line', cls: C.RIVER, width: 10, prio: 60, line: [[0, 500], [1000, 500]] },
+    { kind: 'line', cls: C.PATH, width: 3, prio: 92, line: [[50, 50], [50, 950], [950, 950], [950, 50]] },
+    { kind: 'line', cls: C.PATH, width: 3, prio: 92, line: [[800, 300], [800, 700]] }, // pont
+  ];
+  return buildGrid(feats, { minX: 0, minY: 0, maxX: 1000, maxY: 1000 }, 5);
+}
+
+test('rastérisation : classes attendues', () => {
+  const g = scene();
+  const at = (x, y) => g.cls[Math.floor(y / 5) * g.W + Math.floor(x / 5)];
+  assert.equal(at(300, 300), C.FOREST);
+  assert.equal(at(500, 150), C.BUILDING);
+  assert.equal(at(300, 501), C.RIVER);
+  assert.equal(at(800, 501), C.PATH);
+  assert.equal(at(50, 400), C.PATH);
+});
+
+test('itinéraire : traverse la rivière par le pont, contourne le bâtiment', () => {
+  const g = scene();
+  const tab = costTable('mixte', DEFAULT_SETTINGS);
+  const cost = costGrid(g, tab);
+  const r = routeAStar(g, cost, minOf(tab), [300, 300], [300, 700]);
+  // doit passer près du pont (x≈800) car la rivière est infranchissable
+  // les seuls franchissements possibles sont les chemins en x=50 et x=800
+  for (let i = 1; i < r.pts.length; i++) {
+    const [a, b] = [r.pts[i - 1], r.pts[i]];
+    if ((a[1] - 500) * (b[1] - 500) < 0) {
+      const x = a[0] + ((500 - a[1]) / (b[1] - a[1])) * (b[0] - a[0]);
+      assert.ok(Math.abs(x - 50) < 15 || Math.abs(x - 800) < 15, 'franchit en x=' + x);
+    }
+  }
+  for (let i = 1; i < r.pts.length; i++) if (Math.hypot(r.pts[i][0] - r.pts[i - 1][0], r.pts[i][1] - r.pts[i - 1][1]) > 8) assert.ok(lineCost(g, cost, r.pts[i - 1], r.pts[i]) < Infinity);
+  const r2 = routeAStar(g, cost, minOf(tab), [500, 50], [500, 250]);
+  for (let i = 1; i < r2.pts.length; i++) assert.ok(lineCost(g, cost, r2.pts[i - 1], r2.pts[i]) < Infinity, 'pas à travers le bâtiment');
+});
+
+test('modes : "chemins" reste sur les chemins, "mixte" coupe à travers', () => {
+  const g = scene();
+  const tabM = costTable('mixte', DEFAULT_SETTINGS), tabC = costTable('chemins', DEFAULT_SETTINGS);
+  const from = [60, 100], to = [940, 100];
+  const rm = routeAStar(g, costGrid(g, tabM), minOf(tabM), from, to);
+  const rc = routeAStar(g, costGrid(g, tabC), minOf(tabC), from, to);
+  // chemin : remonte par le haut (y≈950) ; mixte : tout droit (contourne juste le bâtiment)
+  assert.ok(Math.max(...rc.pts.map((p) => p[1])) > 900, 'chemins passe par le haut');
+  assert.ok(Math.max(...rm.pts.map((p) => p[1])) < 400, 'mixte coupe en forêt');
+  assert.ok(rm.lengthM < rc.lengthM);
+});
+
+test('Dijkstra : cohérent avec A*', () => {
+  const g = scene();
+  const tab = costTable('mixte', DEFAULT_SETTINGS);
+  const cost = costGrid(g, tab);
+  const [d] = costsFrom(g, cost, [300, 300], [[300, 700]]);
+  const r = routeAStar(g, cost, minOf(tab), [300, 300], [300, 700]);
+  assert.ok(Math.abs(d - r.costM) < 1e-3 * d);
+  const gc = downsample(g, 2);
+  const [d2] = costsFrom(gc, costGrid(gc, tab), [300, 300], [[300, 700]]);
+  assert.ok(Math.abs(d2 - d) / d < 0.15, `coarse ${d2} vs fine ${d}`);
+});
+
+function brute(T, scores, s, f, budget) {
+  const n = T.length;
+  const cand = [...Array(n).keys()].filter((i) => i !== s && i !== f);
+  let best = -Infinity;
+  const used = new Array(n).fill(false);
+  function rec(route) {
+    const e = evaluate(T, scores, [...route, f], budget, 1);
+    if (e.obj > best) best = e.obj;
+    if (e.time > budget + 10) return;
+    for (const c of cand) if (!used[c]) { used[c] = true; route.push(c); rec(route); route.pop(); used[c] = false; }
+  }
+  rec([s]);
+  return best;
+}
+
+test('optimiseur : optimal sur petits cas aléatoires', () => {
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  for (let trial = 0; trial < 15; trial++) {
+    const n = 8;
+    const P = Array.from({ length: n }, () => [rnd() * 100, rnd() * 100]);
+    const T = P.map((a) => P.map((b) => Math.hypot(a[0] - b[0], a[1] - b[1]) / 5 + (a === b ? 0 : 1)));
+    const scores = P.map((_, i) => (i === 0 ? 0 : rnd() < 0.3 ? 5 : 1));
+    const budget = 40 + rnd() * 40;
+    const res = optimize(T, scores, 0, 0, budget, { iterations: 800 });
+    const opt = brute(T, scores, 0, 0, budget);
+    assert.equal(res.obj, opt, `essai ${trial}: ${res.obj} vs ${opt}`);
+  }
+});
+
+test('optimiseur : 29 postes, rapide et dans le budget', () => {
+  let seed = 3;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const P = Array.from({ length: 30 }, () => [rnd() * 4000, rnd() * 3000]);
+  const T = P.map((a) => P.map((b) => (Math.hypot(a[0] - b[0], a[1] - b[1]) * 1.4 * 8) / 1000 + (a === b ? 0 : 1)));
+  const scores = P.map((_, i) => (i === 0 ? 0 : i <= 7 ? 5 : 1));
+  const t0 = Date.now();
+  const res = optimize(T, scores, 0, 0, 175);
+  const ms = Date.now() - t0;
+  assert.ok(ms < 5000, 'durée ' + ms);
+  assert.ok(res.time <= 176 || res.obj > 0);
+  assert.ok(new Set(res.route.slice(1, -1)).size === res.route.length - 2, 'pas de doublon');
+  console.log(`  29 postes : ${res.score} pts en ${res.time.toFixed(1)} min, ${res.route.length - 2} postes, ${ms} ms`);
+});
+
+test('GPX valide', () => {
+  const x = buildGPX('Test <&>', [{ name: 'T', pts: [[47.1, 0.4], [47.2, 0.5]] }], [{ name: '31 (5 pts)', lat: 47.1, lon: 0.4 }]);
+  assert.ok(x.includes('<trkpt lat="47.1000000" lon="0.4000000">'));
+  assert.ok(x.includes('Test &lt;&amp;&gt;'));
+  assert.ok(x.includes('<wpt'));
+});
+
+test('OSM : classification et multipolygones', () => {
+  assert.equal(classify({ highway: 'track' }, false).cls, C.ROAD_SMALL);
+  assert.equal(classify({ landuse: 'forest' }, true).cls, C.FOREST);
+  assert.equal(classify({ landuse: 'forest' }, false), null);
+  assert.equal(classify({ barrier: 'fence' }, false).cls, C.FENCE);
+  const rings = stitchRings([[[0, 0], [1, 0]], [[1, 1], [1, 0]], [[1, 1], [0, 1], [0, 0]]]);
+  assert.equal(rings.length, 1);
+  assert.equal(rings[0].length, 5);
+  const proj = makeProjection(47, 0);
+  const json = { elements: [
+    { type: 'way', tags: { highway: 'path' }, geometry: [{ lat: 47, lon: 0 }, { lat: 47.001, lon: 0 }] },
+    { type: 'relation', tags: { type: 'multipolygon', natural: 'wood' }, members: [
+      { type: 'way', role: 'outer', geometry: [{ lat: 47, lon: 0 }, { lat: 47, lon: 0.01 }] },
+      { type: 'way', role: 'outer', geometry: [{ lat: 47, lon: 0.01 }, { lat: 47.01, lon: 0.01 }, { lat: 47, lon: 0 }] },
+    ] },
+  ] };
+  const f = osmToFeatures(json, proj);
+  assert.equal(f.length, 2);
+});
