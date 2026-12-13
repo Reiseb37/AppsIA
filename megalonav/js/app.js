@@ -40,7 +40,7 @@ const S = Object.assign(
   loadState() || {}
 );
 S.settings = { ...DEFAULT_SETTINGS, ...S.settings };
-export const VERSION = 'v1.8';
+export const VERSION = 'v1.9';
 document.getElementById('appVer').textContent = VERSION;
 
 // ---------------------------------------------------------------- mise à jour de l'appli
@@ -426,6 +426,7 @@ const onPhotoFile = async (e) => {
     save();
     await setPhotoBlob(blob, w, h);
     refreshLayers();
+    renderSheets();
     toast(hadData ? 'Nouvelle photo : calage et balises de cette feuille remis à zéro' : 'Photo chargée');
   } catch (err) {
     toast('Photo illisible : ' + err.message, 5000);
@@ -1078,7 +1079,7 @@ function sheetList() {
 function renderSheets() {
   const list = sheetList();
   for (const sel of $$('.selSheet')) {
-    sel.innerHTML = list.map((e) => `<option value="${e.id}"${e.id === SH() ? ' selected' : ''}>${e.name}${e.photo ? '' : ' (sans photo)'}</option>`).join('');
+    sel.innerHTML = list.map((e) => `<option value="${e.id}"${e.id === SH() ? ' selected' : ''}>${e.name}${(e.id === SH() ? S.photo : e.photo) ? '' : ' (sans photo)'}</option>`).join('');
   }
   $$('.sheetBar').forEach((b) => b.classList.toggle('multi', list.length > 1));
 }
@@ -1132,19 +1133,32 @@ $$('.btnSheetAdd').forEach((b) => b.addEventListener('click', async () => {
 }));
 $$('.btnSheetDel').forEach((b) => b.addEventListener('click', async () => {
   const list = sheetList();
-  if (list.length < 2) return toast('Il n’y a qu’une carte');
   const id = SH();
-  const other = list.find((e) => e.id !== id).id;
+  const e = list.find((x) => x.id === id);
+  const nCtl = S.controls.filter((c) => c.sheet === id || !c.sheet).length;
+  const last = list.length < 2;
+  const msg = `Supprimer « ${e ? e.name : 'cette carte'} » ?\n\nSa photo, son calage, ses interdits${nCtl ? ` et ses ${nCtl} balise(s)` : ''} seront effacés.` + (last ? '\nTu pourras ensuite reprendre une photo.' : '');
+  if (!window.confirm(msg)) return;
   busy('Suppression de la carte…');
   try {
-    await stashActive();
-    S.sheets = list.filter((e) => e.id !== id);
+    S.controls = S.controls.filter((c) => c.sheet && c.sheet !== id);
+    if (S.start && (!S.start.sheet || S.start.sheet === id)) S.start = null;
+    if (S.finish && (!S.finish.sheet || S.finish.sheet === id)) S.finish = null;
+    S.plan = null;
     delete baked[id];
     for (const k of ['photo:', 'forbidAuto:', 'forbidBaked:']) await idbSet(k + id, null);
-    // les balises posées sur cette carte restent (elles gardent leur position terrain)
-    await activateSheet(other);
+    if (last) {
+      // seule carte : on la vide
+      Object.assign(e, { photo: null, cal: [], forbidComps: [], forbidManual: [] });
+      await activateSheet(id);
+    } else {
+      S.sheets = list.filter((x) => x.id !== id);
+      S.sheets.forEach((x, k) => { if (/^Carte \d+$/.test(x.name)) x.name = 'Carte ' + (k + 1); });
+      S.sheetId = S.sheets[0].id;
+      await activateSheet(S.sheetId);
+    }
   } finally { busy(null); }
-  toast('Carte retirée ; ses balises calées sont gardées');
+  toast(last ? 'Carte effacée : reprends une photo' : 'Carte supprimée');
 }));
 
 // ---------------------------------------------------------------- 4. PLAN
