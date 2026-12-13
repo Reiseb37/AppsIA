@@ -22,18 +22,21 @@ export const C = {
   INDUSTRIAL: 17,
   PARK: 18,
   HEDGE: 19,
+  FORBIDDEN: 20, // zone interdite (carte de course) : infranchissable
+  FORBIDDEN_ROUTE: 21, // route/chemin interdit : se traverse, ne se suit pas
 };
-export const NCLASS = 20;
+export const NCLASS = 22;
 
 export const CLASS_LABELS = [
   'Inconnu', 'Route', 'Petite route', 'Chemin/sentier', 'Forêt', 'Broussailles', 'Prairie',
   'Champ', 'Vigne/verger', 'Zone bâtie', 'Eau', 'Bâtiment', 'Clôture/mur', 'Ruisseau',
   'Rivière', 'Autoroute/voie ferrée', 'Marais', 'Zone industrielle', 'Parc', 'Haie',
+  'Zone interdite', 'Route interdite',
 ];
 
 export const PATH_CLASSES = new Set([C.ROAD_BIG, C.ROAD_SMALL, C.PATH]);
 // Classes "linéaires" qui bloquent (préservées lors du sous-échantillonnage)
-export const LINE_BARRIERS = new Set([C.FENCE, C.RIVER, C.MOTORWAY, C.HEDGE, C.STREAM]);
+export const LINE_BARRIERS = new Set([C.FENCE, C.RIVER, C.MOTORWAY, C.HEDGE, C.STREAM, C.FORBIDDEN, C.FORBIDDEN_ROUTE]);
 
 // Coûts de base en terrain (multiplicateur de temps par rapport à un chemin), de jour.
 export const BASE_COST = [
@@ -57,7 +60,11 @@ export const BASE_COST = [
   2.5, // INDUSTRIAL
   1.3, // PARK
   8, // HEDGE
+  Infinity, // FORBIDDEN
+  6, // FORBIDDEN_ROUTE (traverser ≈ +1 min, suivre = très pénalisé)
 ];
+// Classes dont le coût ne dépend pas du mode
+const FIXED = new Set([C.FORBIDDEN_ROUTE]);
 
 export const DEFAULT_SETTINGS = {
   pace: 7.0, // min/km sur chemin
@@ -72,6 +79,7 @@ export function costTable(mode, settings = DEFAULT_SETTINGS) {
   for (let k = 0; k < NCLASS; k++) {
     const b = BASE_COST[k];
     if (!isFinite(b)) { t[k] = Infinity; continue; }
+    if (FIXED.has(k)) { t[k] = b * (mode === 'chemins' ? 2 : 1); continue; }
     if (mode === 'direct') {
       t[k] = PATH_CLASSES.has(k) ? b : 1 + (Math.min(b, 4) - 1) * settings.night;
     } else if (mode === 'chemins') {

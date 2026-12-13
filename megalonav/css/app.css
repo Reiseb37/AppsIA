@@ -69,3 +69,5 @@ nav button.active { color: var(--accent); font-weight: 700; box-shadow: inset 0 
 .mk-gps { width: 18px; height: 18px; border-radius: 50%; background: #2f81f7; border: 3px solid #fff; box-shadow: 0 0 8px #2f81f7; }
 .photo-overlay { position: absolute; left: 0; top: 0; transform-origin: 0 0; pointer-events: none; max-width: none !important; }
 .leaflet-container { background: #1b1f24; }
+
+#forbidTools button { font-size: 13px; padding: 8px 6px; }

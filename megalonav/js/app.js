@@ -4,6 +4,7 @@ import { computeTransform, applyH, cssMatrix3d } from './core/homography.js';
 import { fetchOverpass } from './core/osm.js';
 import { DEFAULT_SETTINGS, CLASS_LABELS } from './core/costs.js';
 import { buildGPX, densify } from './core/gpx.js';
+import { detectForbidden, F_OFF, F_ZONE, F_ROUTE } from './core/forbid.js';
 import { idbGet, idbSet, loadState, saveState } from './store.js';
 
 const L = window.L;
@@ -27,6 +28,8 @@ const S = Object.assign(
     finish: null,
     plan: null, // {nodes:[ids], T, order:[ids], time, score, legs:[{pts:[[lat,lon]],min,len}]}
     race: { startTime: null, visited: [], target: null },
+    forbidComps: [], // composantes violettes détectées [{id,type,auto,cx,cy,sizeM}]
+    forbidManual: [], // [{id, kind:'poly'|'line', type, img:[[x,y]...]}]
     mode: 'mixte',
     opacity: 0.75,
     view: null,
@@ -214,7 +217,7 @@ async function buildGridFromOSM(osm) {
   updateInfos();
 }
 
-const CLASS_COLORS = ['#c8c8a0', '#ffffff', '#f2f2f2', '#000000', '#4caf50', '#1b5e20', '#d4e157', '#ffcc80', '#a1887f', '#bdbdbd', '#2196f3', '#424242', '#e91e63', '#64b5f6', '#0d47a1', '#9c27b0', '#4dd0e1', '#795548', '#aed581', '#33691e'];
+const CLASS_COLORS = ['#c8c8a0', '#ffffff', '#f2f2f2', '#000000', '#4caf50', '#1b5e20', '#d4e157', '#ffcc80', '#a1887f', '#bdbdbd', '#2196f3', '#424242', '#e91e63', '#64b5f6', '#0d47a1', '#9c27b0', '#4dd0e1', '#795548', '#aed581', '#33691e', '#ff0000', '#ff9800'];
 function makeGridOverlay() {
   if (!gridInfo) return;
   const { W, H: Hh, cls } = gridInfo;
@@ -251,6 +254,7 @@ $('#btnZone').addEventListener('click', async () => {
     await idbSet('osm', osm);
     busy('Construction de la grille de terrain…');
     await buildGridFromOSM(osm);
+    await applyForbiddenNow();
     toast(`Zone prête : ${osm.elements.length} objets OSM`);
   } catch (err) {
     toast('Erreur : ' + err.message, 5000);
@@ -328,6 +332,8 @@ $('#filePhoto').addEventListener('change', async (e) => {
     const hadData = S.cal.length || S.controls.length;
     S.photo = { w, h };
     S.cal = []; S.controls = []; S.start = null; S.finish = null; S.plan = null;
+    S.forbidComps = []; S.forbidManual = []; forbidAuto = null; makeForbidOverlay();
+    await idbSet('forbidAuto', null);
     H = Hinv = null;
     save();
     await setPhotoBlob(blob, w, h);
@@ -371,6 +377,7 @@ function afterCal() {
   recomputeH();
   save();
   refreshLayers();
+  applyForbiddenSoon();
 }
 
 photo.on('click', (e) => {
@@ -380,7 +387,10 @@ photo.on('click', (e) => {
     refreshLayers();
     toast('Maintenant touche le même endroit sur la carte (en bas)');
   } else if (currentTab === 'balises') {
-    addControlAt(llToImg(e.latlng));
+    const p = llToImg(e.latlng);
+    if (tool === 'fzone' || tool === 'froute') addDraftPoint(p);
+    else if (tool === 'fedit') toggleForbidAt(p);
+    else addControlAt(p);
   }
 });
 geo.on('click', (e) => {
@@ -403,10 +413,13 @@ $('#btnCalClear').addEventListener('click', () => {
 
 // ---------------------------------------------------------------- 3. BALISES
 let tool = 'c1', editing = null;
-$$('#ctlTools button').forEach((b) =>
+$$('#ctlTools button, #forbidTools button[data-tool]').forEach((b) =>
   b.addEventListener('click', () => {
+    if (draft && draft.pts.length) finishDraft();
     tool = b.dataset.tool;
-    $$('#ctlTools button').forEach((x) => x.classList.toggle('sel', x === b));
+    $$('#ctlTools button, #forbidTools button[data-tool]').forEach((x) => x.classList.toggle('sel', x === b));
+    if (tool === 'fzone' || tool === 'froute') toast(tool === 'fzone' ? 'Touche les sommets de la zone interdite, puis Terminer' : 'Touche les points le long de la route interdite, puis Terminer', 3500);
+    if (tool === 'fedit') toast('Touche une zone ou une route pour changer son type (zone → route → ignoré)', 3500);
   })
 );
 const nextNum = () => Math.max(30, ...S.controls.map((c) => c.num || 0)) + 1;
@@ -456,7 +469,8 @@ const startIcon = L.divIcon({ className: '', html: '<div class="mk-start"></div>
 const finishIcon = L.divIcon({ className: '', html: '<div class="mk mk-finish"></div>', iconSize: [30, 30] });
 
 function drawCtlImg() {
-  const draggable = currentTab === 'balises';
+  drawForbidImg();
+  const draggable = currentTab === 'balises' && !tool.startsWith('f');
   for (const c of S.controls) {
     const m = L.marker(imgToLL(c.img), { icon: ctlIcon(c), draggable }).addTo(ctlImgLayer);
     m.on('click', () => currentTab === 'balises' && openEdit(c));
@@ -493,6 +507,200 @@ function drawCtlGeo() {
   }
   if (S.start) L.marker(imgToGeo(S.start.img), { icon: startIcon, interactive: false }).addTo(ctlGeoLayer);
   if (S.finish) L.marker(imgToGeo(S.finish.img), { icon: finishIcon, interactive: false }).addTo(ctlGeoLayer);
+}
+
+
+// ---------------------------------------------------------------- 3b. INTERDITS
+let forbidAuto = null; // {labels, raw1, w, h, scale}
+let forbidOverlay = null, draft = null;
+const forbidImgLayer = L.layerGroup().addTo(photo);
+const F_LABEL = ['ignoré', 'zone interdite', 'route interdite'];
+
+function mPerPhotoPx() {
+  const c = [S.photo.w / 2, S.photo.h / 2];
+  return distXY(imgToXY(c), imgToXY([c[0] + 10, c[1]])) / 10;
+}
+
+$('#btnDetect').addEventListener('click', async () => {
+  if (!S.photo) return toast('Prends d’abord la photo du plan');
+  if (!H) return toast('Cale d’abord la photo (onglet 2)');
+  if (!S.controls.length) toast('Conseil : place d’abord les balises, leurs cercles seront ignorés', 3500);
+  busy('Analyse du violet sur la photo…');
+  try {
+    const blob = await idbGet('photo');
+    const bmp = await createImageBitmap(blob);
+    const AW = Math.min(1600, S.photo.w);
+    const scale = AW / S.photo.w;
+    const w = AW, h = Math.round(S.photo.h * scale);
+    const cv = document.createElement('canvas');
+    cv.width = w; cv.height = h;
+    const ctx = cv.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(bmp, 0, 0, w, h);
+    const rgba = ctx.getImageData(0, 0, w, h).data;
+    const mPerPx = mPerPhotoPx() / scale;
+    const exclude = [
+      ...S.controls.map((c) => ({ x: c.img[0] * scale, y: c.img[1] * scale, rM: 45 })),
+      ...[S.start, S.finish].filter(Boolean).map((c) => ({ x: c.img[0] * scale, y: c.img[1] * scale, rM: 55 })),
+    ];
+    const res = detectForbidden(rgba, w, h, { mPerPx, exclude });
+    // numéros de balises et petits textes violets près des postes : ignorés
+    const ctlXY = S.controls.map((c) => [c.img[0] * scale, c.img[1] * scale]);
+    for (const c of res.comps) {
+      if (c.type === F_OFF) continue;
+      const near = ctlXY.some((p) => Math.hypot(p[0] - c.cx, p[1] - c.cy) * mPerPx < 120);
+      if (near && c.sizeM < 150) c.type = c.auto = F_OFF;
+    }
+    forbidAuto = { labels: res.labels, raw1: res.raw1, w, h, scale };
+    await idbSet('forbidAuto', forbidAuto);
+    S.forbidComps = res.comps.filter((c) => c.type !== F_OFF || c.sizeM >= 60).map((c) => ({ id: c.id, type: c.type, auto: c.auto, cx: c.cx, cy: c.cy, sizeM: c.sizeM }));
+    save();
+    makeForbidOverlay();
+    await applyForbiddenNow();
+    const nz = S.forbidComps.filter((c) => c.type === F_ZONE).length, nr = S.forbidComps.filter((c) => c.type === F_ROUTE).length;
+    toast(`${nz} zone(s) et ${nr} route(s) interdite(s) détectées. Vérifie en rouge/orange sur la photo.`, 5000);
+  } catch (err) {
+    toast('Erreur d’analyse : ' + err.message, 5000);
+  } finally {
+    busy(null);
+    refreshLayers();
+  }
+});
+
+function makeForbidOverlay() {
+  if (forbidOverlay) { photo.removeLayer(forbidOverlay); forbidOverlay = null; }
+  if (!forbidAuto || !S.photo) return;
+  const { labels, raw1, w, h } = forbidAuto;
+  const types = new Uint8Array(65536).fill(255);
+  for (const c of S.forbidComps) types[c.id] = c.type;
+  const cv = document.createElement('canvas');
+  cv.width = w; cv.height = h;
+  const ctx = cv.getContext('2d');
+  const im = ctx.createImageData(w, h);
+  for (let i = 0; i < w * h; i++) {
+    const id = labels[i];
+    if (!id) continue;
+    const t = types[id];
+    const o = i * 4;
+    if (t === F_ZONE) { im.data[o] = 255; im.data[o + 3] = 110; }
+    else if (t === F_ROUTE && raw1[i]) { im.data[o] = 255; im.data[o + 1] = 150; im.data[o + 3] = 230; }
+    else if (t === F_OFF) { im.data[o] = 120; im.data[o + 1] = 120; im.data[o + 2] = 120; im.data[o + 3] = 50; }
+  }
+  ctx.putImageData(im, 0, 0);
+  forbidOverlay = L.imageOverlay(cv.toDataURL(), [[-S.photo.h, 0], [0, S.photo.w]], { interactive: false });
+  if (currentTab === 'balises') forbidOverlay.addTo(photo);
+}
+
+function drawForbidImg() {
+  forbidImgLayer.clearLayers();
+  if (forbidOverlay) {
+    const want = currentTab === 'balises';
+    if (want && !photo.hasLayer(forbidOverlay)) forbidOverlay.addTo(photo);
+    if (!want && photo.hasLayer(forbidOverlay)) photo.removeLayer(forbidOverlay);
+  }
+  if (currentTab !== 'balises') return;
+  const style = (t) => ({ color: t === F_ZONE ? '#ff0000' : t === F_ROUTE ? '#ff9800' : '#888', weight: t === F_ROUTE ? 5 : 3, fillOpacity: 0.3, dashArray: t === F_OFF ? '4 6' : null, interactive: false });
+  for (const m of S.forbidManual) {
+    const lls = m.img.map(imgToLL);
+    (m.kind === 'poly' ? L.polygon(lls, style(m.type)) : L.polyline(lls, style(m.type))).addTo(forbidImgLayer);
+  }
+  if (draft) {
+    const lls = draft.pts.map(imgToLL);
+    const st = { ...style(draft.kind === 'poly' ? F_ZONE : F_ROUTE), dashArray: '6 4' };
+    (draft.kind === 'poly' && lls.length >= 3 ? L.polygon(lls, st) : L.polyline(lls, st)).addTo(forbidImgLayer);
+    lls.forEach((ll) => L.circleMarker(ll, { radius: 4, color: '#fff', interactive: false }).addTo(forbidImgLayer));
+  }
+}
+
+function addDraftPoint(p) {
+  if (!draft) draft = { kind: tool === 'fzone' ? 'poly' : 'line', pts: [] };
+  draft.pts.push(p);
+  $('#drawBar').classList.remove('hidden');
+  $('#drawInfo').textContent = `${draft.kind === 'poly' ? 'Zone' : 'Route'} : ${draft.pts.length} point(s)`;
+  drawForbidImg();
+}
+function finishDraft() {
+  if (draft && draft.pts.length >= (draft.kind === 'poly' ? 3 : 2)) {
+    S.forbidManual.push({ id: 'f' + Date.now().toString(36), kind: draft.kind, type: draft.kind === 'poly' ? F_ZONE : F_ROUTE, img: draft.pts });
+    save();
+    applyForbiddenNow();
+  } else if (draft) toast('Pas assez de points : forme annulée');
+  draft = null;
+  $('#drawBar').classList.add('hidden');
+  refreshLayers();
+}
+$('#drawDone').addEventListener('click', finishDraft);
+$('#drawCancel').addEventListener('click', () => { draft = null; $('#drawBar').classList.add('hidden'); refreshLayers(); });
+
+function pointInPoly(p, poly) {
+  let ins = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, yi] = poly[i], [xj, yj] = poly[j];
+    if (yi > p[1] !== yj > p[1] && p[0] < ((xj - xi) * (p[1] - yi)) / (yj - yi) + xi) ins = !ins;
+  }
+  return ins;
+}
+function distSeg(p, a, b) {
+  const dx = b[0] - a[0], dy = b[1] - a[1];
+  const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy || 1)));
+  return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy);
+}
+
+function toggleForbidAt(p) {
+  const tol = 25 / Math.pow(2, photo.getZoom()); // ~25 px écran
+  // formes dessinées à la main : zone → supprimée ; route → infranchissable → supprimée
+  for (let k = S.forbidManual.length - 1; k >= 0; k--) {
+    const m = S.forbidManual[k];
+    const hit = m.kind === 'poly' ? pointInPoly(p, m.img) : m.img.some((q, i) => i > 0 && distSeg(p, m.img[i - 1], q) < tol);
+    if (!hit) continue;
+    if (m.kind === 'line' && m.type === F_ROUTE) { m.type = F_ZONE; toast('Trait infranchissable'); }
+    else { S.forbidManual.splice(k, 1); toast('Forme supprimée'); }
+    save(); applyForbiddenNow(); refreshLayers();
+    return;
+  }
+  if (forbidAuto) {
+    const { labels, w, h, scale } = forbidAuto;
+    const x = Math.round(p[0] * scale), y = Math.round(p[1] * scale);
+    let id = 0;
+    const r = Math.max(1, Math.round(tol * scale));
+    for (let dy = -r; dy <= r && !id; dy++) for (let dx = -r; dx <= r && !id; dx++) {
+      const xx = x + dx, yy = y + dy;
+      if (xx >= 0 && yy >= 0 && xx < w && yy < h) id = labels[yy * w + xx];
+    }
+    const c = id && S.forbidComps.find((q) => q.id === id);
+    if (c) {
+      c.type = c.type === F_ZONE ? F_ROUTE : c.type === F_ROUTE ? F_OFF : F_ZONE;
+      toast('→ ' + F_LABEL[c.type]);
+      save(); makeForbidOverlay(); applyForbiddenNow(); refreshLayers();
+      return;
+    }
+  }
+  toast('Rien à modifier ici');
+}
+
+let forbidTimer = null;
+function applyForbiddenSoon() { clearTimeout(forbidTimer); forbidTimer = setTimeout(applyForbiddenNow, 600); }
+async function applyForbiddenNow() {
+  if (!gridInfo || !H) return;
+  let auto = null;
+  if (forbidAuto) {
+    const types = new Uint8Array(65536);
+    for (const c of S.forbidComps) types[c.id] = c.type;
+    auto = { ...forbidAuto, types };
+  }
+  const manual = S.forbidManual.map((m) => ({ type: m.type, kind: m.kind, xy: m.img.map(imgToXY) }));
+  if (!auto && !manual.length && !gridInfo.forbidApplied) return;
+  try {
+    // Hinv : local XY -> px photo
+    const r = await call('forbid', { auto, Hinv, manual });
+    gridInfo.cls = r.cls;
+    gridInfo.forbidApplied = true;
+    gridInfo.forbid = r;
+    if (S.plan) $('#planInfo').dataset.stale = '1';
+    makeGridOverlay();
+    updateInfos();
+  } catch (err) {
+    toast('Interdits : ' + err.message);
+  }
 }
 
 // ---------------------------------------------------------------- 4. PLAN
@@ -558,6 +766,7 @@ $('#btnPlan').addEventListener('click', async () => {
     const order = res.route.slice(1, -1).map((i) => nodes[i]);
     const legs = await routeLegs(order);
     S.plan = { nodes, T, order, time: res.time, score: res.score, legs };
+    delete $('#planInfo').dataset.stale;
     S.race.visited = [];
     S.race.target = order[0] || null;
     save();
@@ -816,7 +1025,13 @@ function updateInfos() {
   const pts = S.controls.reduce((a, c) => a + c.score, 0);
   const n5 = S.controls.filter((c) => c.score === 5).length;
   $('#ctlInfo').innerHTML = `${S.controls.length} balises (${n5} à 5 pts) = <b>${pts} pts</b> · départ ${S.start ? '✓' : '✕'} · arrivée ${S.finish ? '✓' : '= départ'}`;
+  const nz = S.forbidComps.filter((c) => c.type === F_ZONE).length + S.forbidManual.filter((m) => m.type === F_ZONE).length;
+  const nr = S.forbidComps.filter((c) => c.type === F_ROUTE).length + S.forbidManual.filter((m) => m.type === F_ROUTE).length;
+  $('#forbidInfo').innerHTML = nz + nr
+    ? `Interdits : <b>${nz}</b> zone(s)/trait(s) infranchissable(s), <b>${nr}</b> route(s) à ne pas suivre` + (gridInfo && gridInfo.forbid ? ` · ${Math.round(gridInfo.forbid.zoneM2 / 10000)} ha bloqués` : '')
+    : 'Aucun interdit saisi : détecte le violet ou dessine les zones/routes interdites.';
   renderPlanList();
+  if ($('#planInfo').dataset.stale) $('#planInfo').innerHTML += '<br><b style="color:#f85149">Interdits modifiés : recalcule le circuit.</b>';
   updateHud();
 }
 
@@ -836,16 +1051,18 @@ setInterval(() => {
     if (blob && S.photo) await setPhotoBlob(blob, S.photo.w, S.photo.h);
   } catch (e) { console.warn(e); }
   recomputeH();
+  try { forbidAuto = (await idbGet('forbidAuto')) || null; makeForbidOverlay(); } catch { forbidAuto = null; }
   showTab(localStorage.getItem('megalonav_tab') || 'zone');
   try {
     const osm = await idbGet('osm');
     if (osm && S.bbox) {
       busy('Préparation de la grille de terrain…');
       await buildGridFromOSM(osm);
+      await applyForbiddenNow();
     }
   } catch (e) { toast('Erreur grille : ' + e.message); } finally { busy(null); }
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 })();
 
 // Exposé pour les tests automatiques
-window.__mn = { S, geo, photo, get H() { return H; }, get gridInfo() { return gridInfo; }, imgToGeo, call, CLASS_LABELS };
+window.__mn = { S, geo, photo, get forbidAuto() { return forbidAuto; }, get H() { return H; }, get gridInfo() { return gridInfo; }, imgToGeo, call, CLASS_LABELS };

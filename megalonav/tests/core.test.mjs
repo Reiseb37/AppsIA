@@ -199,3 +199,42 @@ test('relief : une colline se contourne, le coût de pente est cohérent', async
   assert.ok(viaPath < flat, `contour ${viaPath} < tout droit ${flat}`);
   assert.ok(Math.abs(viaPath - r.costM) / r.costM < 0.1, `estimation ${viaPath} vs A* ${r.costM}`);
 });
+
+test('interdictions : détection du violet, zone hachurée vs route, exclusion des cercles', async () => {
+  const { detectForbidden, applyForbidden, F_ZONE, F_ROUTE, F_OFF } = await import('../js/core/forbid.js');
+  const w = 400, h = 300, rgba = new Uint8ClampedArray(w * h * 4).fill(255);
+  const put = (x, y, col) => { const i = (y * w + x) * 4; rgba[i] = col[0]; rgba[i + 1] = col[1]; rgba[i + 2] = col[2]; };
+  const MAG = [205, 60, 185];
+  // zone hachurée 100x80 px (traits verticaux tous les 4 px)
+  for (let y = 20; y < 100; y++) for (let x = 20; x < 120; x += 4) put(x, y, MAG);
+  // route interdite : trait de 2 px de large
+  for (let x = 150; x < 380; x++) for (let d = 0; d < 2; d++) put(x, 200 + d, MAG);
+  // cercle de balise (doit être ignoré)
+  for (let a = 0; a < 360; a++) put(Math.round(300 + 12 * Math.cos(a)), Math.round(80 + 12 * Math.sin(a)), MAG);
+  // champ jaune et forêt verte (ne doivent pas être détectés)
+  for (let y = 230; y < 290; y++) for (let x = 20; x < 120; x++) put(x, y, [250, 200, 60]);
+  const res = detectForbidden(rgba, w, h, { mPerPx: 3, exclude: [{ x: 300, y: 80, rM: 45 }] });
+  const big = res.comps.filter((c) => c.type !== F_OFF);
+  assert.equal(big.length, 2, JSON.stringify(res.comps.map((c) => [c.type, c.area, c.thickM])));
+  const zone = big.find((c) => c.type === F_ZONE), route = big.find((c) => c.type === F_ROUTE);
+  assert.ok(zone && zone.bbox[0] <= 22 && zone.bbox[2] >= 116);
+  assert.ok(route && route.bbox[1] >= 195);
+  // application à une grille : photo px == m (Hinv identité, y inversé)
+  const g = buildGrid([{ kind: 'line', cls: C.PATH, width: 3, prio: 92, line: [[150, 100], [380, 100]] }], { minX: 0, minY: 0, maxX: 400, maxY: 300 }, 5);
+  const types = new Uint8Array(res.comps.length + 1);
+  res.comps.forEach((c) => (types[c.id] = c.type));
+  const Hinv = [1, 0, 0, 0, -1, 300, 0, 0, 1];
+  applyForbidden(g, { labels: res.labels, raw1: res.raw1, w, h, scale: 1, types }, Hinv, [{ type: F_ZONE, kind: 'poly', xy: [[300, 250], [380, 250], [380, 290], [300, 290]] }]);
+  const at = (x, y) => g.cls[Math.floor(y / 5) * g.W + Math.floor(x / 5)];
+  assert.equal(at(70, 240), C.FORBIDDEN); // zone auto (y photo 60 -> y 240)
+  assert.equal(at(250, 99), C.FORBIDDEN_ROUTE); // route auto sur le chemin (y photo 200 -> 100)
+  assert.equal(at(340, 270), C.FORBIDDEN); // zone manuelle
+  assert.equal(at(300, 220), C.UNKNOWN); // cercle ignoré
+  // l'itinéraire contourne la zone et ne suit pas la route interdite
+  const tab = costTable('mixte', DEFAULT_SETTINGS), cost = costGrid(g, tab);
+  const r = routeAStar(g, cost, minOf(tab), [10, 240], [140, 240]);
+  for (let i = 1; i < r.pts.length; i++) if (Math.hypot(r.pts[i][0] - r.pts[i - 1][0], r.pts[i][1] - r.pts[i - 1][1]) > 8) assert.ok(lineCost(g, cost, r.pts[i - 1], r.pts[i]) < Infinity);
+  const r2 = routeAStar(g, cost, minOf(tab), [160, 100], [370, 100]);
+  const onRoute = r2.pts.filter((p) => Math.abs(p[1] - 100) < 4).length;
+  assert.ok(onRoute <= 3, 'ne suit pas la route interdite');
+});
