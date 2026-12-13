@@ -1,7 +1,7 @@
 import { chromium } from 'playwright-core';
 import fs from 'fs';
-const pairs = JSON.parse(fs.readFileSync('pairs.json'));
-const osm = fs.readFileSync('osm.json');
+const pairs = JSON.parse(fs.readFileSync(new URL('./fixtures/pairs.json', import.meta.url)));
+const osm = fs.readFileSync(new URL('./fixtures/osm.json', import.meta.url));
 const tile = fs.readFileSync('/home/user/megalonav/icons/icon-192.png');
 const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox'] });
 const ctx = await browser.newContext({ viewport: { width: 412, height: 860 }, deviceScaleFactor: 1, geolocation: { latitude: pairs.ctlll[3][0] + 0.002, longitude: pairs.ctlll[3][1] }, permissions: ['geolocation'], acceptDownloads: true });
@@ -22,7 +22,7 @@ await page.check('#chkGrid');
 await page.screenshot({ path: 'shot-1-zone.png' });
 // calage
 await page.click('[data-tab=calage]');
-await page.setInputFiles('#filePhoto', 'photo.jpg');
+await page.setInputFiles('#filePhoto', new URL('./fixtures/photo.jpg', import.meta.url).pathname);
 await page.waitForFunction(() => window.__mn.S.photo);
 for (const c of pairs.cal) {
   await page.evaluate(([px, ll]) => { const m = window.__mn; m.photo.fire('click', { latlng: L.latLng(-px[1], px[0]) }); m.geo.fire('click', { latlng: L.latLng(ll[0], ll[1]) }); }, [c.px, c.ll]);
