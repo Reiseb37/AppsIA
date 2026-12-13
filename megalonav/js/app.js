@@ -39,8 +39,42 @@ const S = Object.assign(
   loadState() || {}
 );
 S.settings = { ...DEFAULT_SETTINGS, ...S.settings };
-export const VERSION = 'v1.5';
+export const VERSION = 'v1.6';
 document.getElementById('appVer').textContent = VERSION;
+
+// ---------------------------------------------------------------- mise à jour de l'appli
+// Efface le cache de l'appli (pas celui des fonds de carte), recharge chaque fichier depuis le serveur puis redémarre.
+async function forceUpdate() {
+  const el = document.getElementById('busy');
+  if (el) { el.classList.remove('hidden'); document.getElementById('busyText').textContent = 'Mise à jour de l’appli…'; }
+  try {
+    const t = Date.now();
+    let files = ['./', 'index.html', 'sw.js'];
+    try {
+      const sw = await (await fetch('sw.js?t=' + t, { cache: 'no-store' })).text();
+      const m = sw.match(/const FILES = \[([\s\S]*?)\];/);
+      if (m) files = files.concat([...m[1].matchAll(/'([^']+)'/g)].map((x) => x[1]));
+    } catch { /* hors ligne */ }
+    if ('serviceWorker' in navigator) for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister();
+    if (window.caches) for (const k of await caches.keys()) if (k.startsWith('shell')) await caches.delete(k);
+    await Promise.all(files.map((f) => fetch(f, { cache: 'reload' }).catch(() => null)));
+  } catch { /* on recharge quand même */ }
+  location.replace(location.pathname + '?u=' + Date.now());
+}
+document.getElementById('btnUpdate').addEventListener('click', forceUpdate);
+// une version plus récente est-elle en ligne ?
+(async () => {
+  try {
+    const r = await fetch('version.json?t=' + Date.now(), { cache: 'no-store' });
+    const { v } = await r.json();
+    if (v && v !== VERSION) {
+      const el = document.getElementById('appVer');
+      el.textContent = `${VERSION} → ${v} : toucher ici`;
+      el.classList.add('new');
+      el.addEventListener('click', forceUpdate);
+    }
+  } catch { /* hors ligne */ }
+})();
 let H = null, Hinv = null, proj = null, gridInfo = null, photoURL = null;
 let pendingCal = null, currentLeg = null, gps = null;
 const save = () => { syncGeo(); saveState(S); };

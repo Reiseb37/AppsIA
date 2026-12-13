@@ -88,3 +88,4 @@ nav button.active { color: var(--accent); font-weight: 700; box-shadow: inset 0 
 .mk-ctl.other { opacity: .5; border-style: dotted; }
 .sheetBar select { flex: 1; min-width: 0; padding: 6px; background: #1b2230; color: inherit; border: 1px solid #334; border-radius: 8px; font-size: 14px; }
 .sheetBar.mini:not(.multi) { display: none; }
+.brand .ver.new { opacity: 1; color: #fff; background: #d63aff; border-radius: 6px; padding: 1px 5px; cursor: pointer; }
