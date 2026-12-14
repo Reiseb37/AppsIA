@@ -41,7 +41,7 @@ const S = Object.assign(
   loadState() || {}
 );
 S.settings = { ...DEFAULT_SETTINGS, ...S.settings };
-export const VERSION = 'v2.3';
+export const VERSION = 'v2.4';
 document.getElementById('appVer').textContent = VERSION;
 
 // ---------------------------------------------------------------- mise à jour de l'appli
@@ -1115,8 +1115,10 @@ function bakeForbid() {
   }
   const manual = S.forbidManual.map((m) => ({ type: m.type, kind: m.kind, xy: m.img.map(imgToXY) }));
   manual.sort((a, b) => (a.kind === 'pass') - (b.kind === 'pass'));
-  if (!auto && !manual.length) return null;
-  return { auto, Hinv, manual };
+  // emprise de la carte photographiée : l'itinéraire ne doit pas en sortir
+  const { w, h } = S.photo;
+  const quad = [[0, 0], [w, 0], [w, h], [0, h]].map(imgToXY);
+  return { auto, Hinv, manual, quad };
 }
 const baked = {}; // interdits des autres feuilles
 
