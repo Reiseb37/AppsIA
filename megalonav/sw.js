@@ -1,11 +1,11 @@
 // Service worker : appli hors ligne + cache des tuiles de carte.
-const SHELL = 'shell-v13';
+const SHELL = 'shell-v14';
 const TILES = 'tiles-v1';
 const FILES = [
   './', 'index.html', 'css/app.css', 'manifest.webmanifest',
   'js/app.js', 'js/worker.js', 'js/store.js',
   'js/core/geo.js', 'js/core/homography.js', 'js/core/osm.js', 'js/core/costs.js',
-  'js/core/raster.js', 'js/core/route.js', 'js/core/optimizer.js', 'js/core/gpx.js', 'js/core/elev.js', 'js/core/forbid.js', 'js/core/controls.js',
+  'js/core/raster.js', 'js/core/route.js', 'js/core/optimizer.js', 'js/core/gpx.js', 'js/core/elev.js', 'js/core/forbid.js', 'js/core/controls.js', 'js/core/autofit.js',
   'vendor/leaflet/leaflet.js', 'vendor/leaflet/leaflet.css',
   'vendor/leaflet/images/layers.png', 'vendor/leaflet/images/marker-icon.png',
   'icons/icon-192.png', 'icons/icon-512.png',

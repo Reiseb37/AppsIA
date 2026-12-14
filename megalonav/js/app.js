@@ -5,6 +5,8 @@ import { fetchOverpass } from './core/osm.js';
 import { DEFAULT_SETTINGS, CLASS_LABELS } from './core/costs.js';
 import { buildGPX, densify } from './core/gpx.js';
 import { detectForbidden, F_OFF, F_ZONE, F_ROUTE } from './core/forbid.js';
+import { autoFit, darkLinePoints, roadDistance } from './core/autofit.js';
+import { C } from './core/costs.js';
 import { idbGet, idbSet, loadState, saveState } from './store.js';
 
 const L = window.L;
@@ -39,7 +41,7 @@ const S = Object.assign(
   loadState() || {}
 );
 S.settings = { ...DEFAULT_SETTINGS, ...S.settings };
-export const VERSION = 'v2.0';
+export const VERSION = 'v2.1';
 document.getElementById('appVer').textContent = VERSION;
 
 // ---------------------------------------------------------------- mise à jour de l'appli
@@ -440,7 +442,7 @@ $('#fileGallery').addEventListener('change', onPhotoFile);
 function recomputeH() {
   H = Hinv = null;
   const real = S.cal.filter((c) => !c.v);
-  const used = real.length >= 4 ? real : S.cal;
+  const used = real.length >= 4 && !S.cal.some((c) => c.fit) ? real : S.cal;
   if (used.length >= 2) {
     ensureProj();
     try {
@@ -514,7 +516,50 @@ function addCalPair(img, ll) {
   S.cal.push({ img, geo: [ll.lat, ll.lng] });
   pendingCal = null;
   afterCal();
-  if (S.cal.length === 2) toast('Calage rapide fait : la carte suit maintenant la photo. Ajoute 2 à 4 points pour affiner.', 4500);
+  if (S.cal.filter((c) => !c.v).length === 2 && !S.cal.some((c) => c.fit)) {
+    if (gridInfo) setTimeout(() => runAutoFit(true), 100);
+    else toast('Calage rapide fait. Télécharge la zone (onglet 1) pour que l’appli ajuste la photo toute seule sur les routes.', 5000);
+  }
+}
+
+// ✨ Ajustement automatique sur les routes et chemins OSM
+const FIT_CLASSES = new Set([C.ROAD_BIG, C.ROAD_SMALL, C.PATH, C.MOTORWAY, C.BUILDING, C.FENCE, C.FORBIDDEN_ROUTE]);
+let fitDist = null, fitDistFor = null;
+async function runAutoFit(auto) {
+  if (!S.photo) return toast('Prends d’abord la photo du plan');
+  if (!H) return toast('Pose d’abord 2 points de calage (ou 🖐 Superposer)');
+  if (!gridInfo) return toast('Télécharge d’abord la zone (onglet 1)');
+  busy('Ajustement de la photo sur les routes et chemins…');
+  await new Promise((r) => setTimeout(r, 50));
+  try {
+    if (fitDistFor !== gridInfo) { fitDist = roadDistance(gridInfo, FIT_CLASSES, 150); fitDistFor = gridInfo; }
+    const blob = await idbGet('photo');
+    const bmp = await createImageBitmap(blob);
+    const AW = Math.min(1400, S.photo.w), scale = AW / S.photo.w;
+    const w = AW, h = Math.round(S.photo.h * scale);
+    const cv = document.createElement('canvas');
+    cv.width = w; cv.height = h;
+    const ctx = cv.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(bmp, 0, 0, w, h);
+    const pts = darkLinePoints(ctx.getImageData(0, 0, w, h).data, w, h, 5000).map(([x, y]) => [x / scale, y / scale]);
+    if (pts.length < 200) throw new Error('pas assez de traits noirs sur la photo');
+    const anchors = S.cal.filter((c) => !c.v).map((c) => ({ img: c.img, xy: proj.toXY(c.geo[0], c.geo[1]) }));
+    const r = autoFit(pts, H, gridInfo, fitDist, anchors, { size: S.photo, maxM: 120 });
+    const gain = r.before - r.after;
+    if (gain < 0.3) { if (!auto) toast(`Déjà bien calé (écart moyen aux routes ${r.after.toFixed(0)} m)`); return; }
+    const { w: pw, h: ph } = S.photo;
+    const virt = [[0.1, 0.1], [0.9, 0.1], [0.9, 0.9], [0.1, 0.9], [0.5, 0.5], [0.5, 0.1], [0.5, 0.9], [0.1, 0.5], [0.9, 0.5]].map(([u, v]) => {
+      const img = [u * pw, v * ph];
+      return { img, geo: xyToLL(applyH(r.H, img)), v: true, fit: true };
+    });
+    S.cal = [...S.cal.filter((c) => !c.v), ...virt];
+    afterCal();
+    toast(`Photo ajustée sur les routes ✓ (écart moyen ${r.before.toFixed(0)} → ${r.after.toFixed(0)} m). Vérifie avec la transparence ; ↶ annule.`, 6000);
+  } catch (err) {
+    toast('Ajustement impossible : ' + err.message, 4000);
+  } finally {
+    busy(null);
+  }
 }
 
 // Viseur : on vise au centre de la photo, puis au centre de la carte (le doigt ne cache rien)
@@ -563,7 +608,9 @@ $('#rngOpacityCal').addEventListener('input', (e) => {
 });
 
 $('#btnCalUndo').addEventListener('click', () => {
-  if (pendingCal) pendingCal = null; else S.cal.pop();
+  if (pendingCal) pendingCal = null;
+  else if (S.cal.some((c) => c.fit)) S.cal = S.cal.filter((c) => !c.fit);
+  else S.cal.pop();
   afterCal();
 });
 $('#btnCalClear').addEventListener('click', () => {
@@ -652,7 +699,8 @@ function endAlign(validate) {
     S.cal = [...S.cal.filter((c) => !c.v), ...virt];
     sim = null;
     afterCal();
-    toast('Calage fait. Pour l’affiner, ajoute 2 ou 3 vrais points (🎯 Viser) là où ça décale.', 4500);
+    if (gridInfo) setTimeout(() => runAutoFit(true), 100);
+    else toast('Calage fait. Pour l’affiner, ajoute 2 ou 3 vrais points (🎯 Viser) là où ça décale.', 4500);
   } else {
     sim = null;
     recomputeH();
@@ -722,6 +770,7 @@ $('#alRotR').addEventListener('click', () => rotView(-90));
 $('#alFineL').addEventListener('click', () => rotView(2));
 $('#alFineR').addEventListener('click', () => rotView(-2));
 $('#alOk').addEventListener('click', () => endAlign(true));
+$('#btnFit').addEventListener('click', () => runAutoFit(false));
 // déplacer / zoomer la carte de fond pendant la superposition (les doigts restent pour la photo)
 const navFond = (fn) => () => { fn(); setTimeout(() => overlay && overlay._update(), 300); };
 $('#anIn').addEventListener('click', navFond(() => geo.zoomIn(1)));

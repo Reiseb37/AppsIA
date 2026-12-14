@@ -316,3 +316,25 @@ test('balises : cercles violets détectés, petits « 0 » des numéros ignorés
   assert.equal(found.length, truth.length, JSON.stringify(found.map((c) => [c.x, c.y, c.r])));
   for (const [x, y] of truth) assert.ok(found.some((c) => Math.hypot(c.x - x, c.y - y) <= 3));
 });
+
+test('ajustement auto : la photo se recale sur les routes après un calage grossier', async () => {
+  const { autoFit, roadDistance } = await import('../js/core/autofit.js');
+  // grille 2 km × 2 km avec un réseau de chemins irrégulier
+  const lines = [[[0, 300], [2000, 420]], [[0, 1300], [2000, 1150]], [[400, 0], [520, 2000]], [[1500, 0], [1380, 2000]], [[0, 0], [2000, 2000]], [[200, 1900], [1900, 700]]];
+  const g = buildGrid(lines.map((l) => ({ kind: 'line', cls: C.PATH, width: 3, prio: 92, line: l })), { minX: 0, minY: 0, maxX: 2000, maxY: 2000 }, 5);
+  const dist = roadDistance(g, new Set([C.PATH]), 150);
+  // vraie photo : 1 px = 1 m, y inversé ; points pris sur les chemins
+  const Htrue = [1, 0, 0, 0, -1, 2000, 0, 0, 1];
+  const inv = (x, y) => [x, 2000 - y];
+  const pts = [];
+  for (const [[x0, y0], [x1, y1]] of lines) for (let t = 0; t <= 1; t += 0.01) pts.push(inv(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t));
+  // calage grossier : décalé de 40 m, tourné de 2°, échelle +3 %
+  const a = (2 * Math.PI) / 180, k = 1.03;
+  const H0 = [k * Math.cos(a), k * Math.sin(a), 40, k * Math.sin(a), -k * Math.cos(a), 2000 - 30, 0, 0, 1];
+  const r = autoFit(pts, H0, g, dist, [], { size: { w: 2000, h: 2000 }, maxM: 120 });
+  assert.ok(r.after < r.before / 3, JSON.stringify([r.before, r.after]));
+  for (const p of [[300, 300], [1700, 1700], [1000, 1000]]) {
+    const q = applyH(r.H, p), t = applyH(Htrue, p);
+    assert.ok(Math.hypot(q[0] - t[0], q[1] - t[1]) < 15, JSON.stringify([p, q, t]));
+  }
+});
