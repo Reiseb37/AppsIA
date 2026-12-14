@@ -41,7 +41,7 @@ const S = Object.assign(
   loadState() || {}
 );
 S.settings = { ...DEFAULT_SETTINGS, ...S.settings };
-export const VERSION = 'v2.5';
+export const VERSION = 'v2.6';
 document.getElementById('appVer').textContent = VERSION;
 
 // ---------------------------------------------------------------- mise à jour de l'appli
@@ -1357,7 +1357,7 @@ $('#btnPlan').addEventListener('click', async () => {
     const { nodes, T } = await computeMatrix();
     const scores = nodes.map((id) => S.controls.find((c) => c.id === id)?.score || 0);
     busy('Optimisation du circuit…');
-    const budget = (S.finishAt ? Math.min(S.duration, remainingMin()) : S.duration) - S.margin;
+    const budget = planBudget();
     if (budget <= 0) throw new Error('l’heure d’arrivée est déjà passée');
     const res = await call('optimize', { T, scores, start: 0, finish: 1, budget, visited: [] });
     const order = res.route.slice(1, -1).map((i) => nodes[i]);
@@ -1411,7 +1411,7 @@ function renderPlanList() {
   const skipped = PC().filter((c) => !S.plan.order.includes(c.id) && !visited.has(c.id));
   const total = PC().reduce((a, c) => a + c.score, 0);
   const dist = S.plan.legs.reduce((a, l) => a + l.len, 0);
-  $('#planInfo').innerHTML = `<b>${S.plan.score} / ${total} pts</b> · ${S.plan.order.length} balises · ${fmtM(dist)} · estimé <b>${fmtMin(S.plan.time)}</b> (budget ${Math.round((S.finishAt ? Math.min(S.duration, remainingMin()) : S.duration) - S.margin)} min)` +
+  $('#planInfo').innerHTML = `<b>${S.plan.score} / ${total} pts</b> · ${S.plan.order.length} balises · ${fmtM(dist)} · estimé <b>${fmtMin(S.plan.time)}</b> (budget ${Math.round(planBudget())} min)` +
     (skipped.length ? `<br>Laissées : ${skipped.map((c) => c.num + (c.score === 5 ? '★' : '')).join(', ')}` : '');
 }
 
@@ -1432,14 +1432,29 @@ function elapsedMin() {
 // Temps restant (min) : jusqu'à l'heure d'arrivée saisie, sinon durée moins chrono
 function remainingMin() {
   if (S.finishAt) {
-    const [hh, mm] = S.finishAt.split(':').map(Number);
-    const t = new Date();
-    t.setHours(hh, mm, 0, 0);
-    let rem = (t - Date.now()) / 60000;
-    if (rem < -12 * 60) rem += 24 * 60; // arrivée après minuit
-    return rem;
+    const [hh, mm] = String(S.finishAt).split(':').map(Number);
+    if (Number.isFinite(hh) && Number.isFinite(mm)) {
+      const t = new Date();
+      t.setHours(hh, mm, 0, 0);
+      let rem = (t - Date.now()) / 60000;
+      if (rem < -12 * 60) rem += 24 * 60; // arrivée après minuit (ex. 00:30 saisi à 21:00)
+      if (rem > 12 * 60) rem -= 24 * 60; // heure d'hier tout juste passée
+      return rem;
+    }
   }
-  return S.duration - elapsedMin();
+  return dur() - elapsedMin();
+}
+// valeurs sûres : un champ vide ou invalide ne doit jamais casser le calcul
+const num = (v, def) => (Number.isFinite(+v) && v !== null && v !== '' ? +v : def);
+const dur = () => { const d = num(S.duration, 0); return d > 0 ? d : 180; };
+const margin = () => Math.max(0, num(S.margin, 0));
+// budget du plan : temps restant jusqu'à l'heure d'arrivée (si saisie), plafonné par la durée de course si elle est remplie
+function planBudget() {
+  const d = num(S.duration, 0);
+  let b;
+  if (S.finishAt) b = d > 0 ? Math.min(d, remainingMin()) : remainingMin();
+  else b = dur();
+  return b - margin();
 }
 $$('.setFinishAt').forEach((el) => {
   el.value = S.finishAt || '';
@@ -1517,7 +1532,7 @@ $('#btnReplan').addEventListener('click', async () => {
     const ids = ['pos', 'finish', ...ctl.map((c) => c.id)];
     const scores = ids.map((id) => S.controls.find((c) => c.id === id)?.score || 0);
     const visitedIdx = ids.map((id, i) => (S.race.visited.includes(id) ? i : -1)).filter((i) => i >= 0);
-    const budget = remainingMin() - S.margin;
+    const budget = remainingMin() - margin();
     const res = await call('optimize', { T: T0, scores, start: 0, finish: 1, budget, visited: visitedIdx });
     const order = res.route.slice(1, -1).map((i) => ids[i]);
     const legs = await routeLegs(order, from);
