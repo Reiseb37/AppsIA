@@ -41,7 +41,7 @@ const S = Object.assign(
   loadState() || {}
 );
 S.settings = { ...DEFAULT_SETTINGS, ...S.settings };
-export const VERSION = 'v2.4';
+export const VERSION = 'v2.5';
 document.getElementById('appVer').textContent = VERSION;
 
 // ---------------------------------------------------------------- mise à jour de l'appli
@@ -142,31 +142,96 @@ const imgToLL = (p) => L.latLng(-p[1], p[0]);
 const llToImg = (ll) => [ll.lng, -ll.lat];
 
 // Superposition projective de la photo sur la carte.
+// Superposition de la photo sur la carte, dessinée dans un canevas de la taille de l'écran
+// (une image transformée en 3D de plusieurs milliers de px saturait la mémoire graphique du téléphone :
+// blocs noirs, boutons qui disparaissent). Déformation projective approchée par une grille de triangles.
 const ProjectiveImage = L.Layer.extend({
   onAdd(map) {
-    this._img = L.DomUtil.create('img', 'photo-overlay leaflet-zoom-hide');
-    this._img.src = this.url;
-    this._img.style.width = this.w + 'px';
-    this._img.style.height = this.h + 'px';
-    this._img.style.opacity = this.opacity;
-    map.getPane('overlayPane').appendChild(this._img);
-    map.on('zoomend viewreset', this._update, this);
+    this._cv = L.DomUtil.create('canvas', 'photo-overlay leaflet-zoom-hide');
+    this._cv.style.position = 'absolute';
+    this._cv.style.pointerEvents = 'none';
+    this._cv.style.opacity = this.opacity;
+    map.getPane('overlayPane').appendChild(this._cv);
+    map.on('moveend zoomend viewreset resize', this._update, this);
+    if (!this._src) {
+      // source réduite (≤ 2048 px) : assez pour l'écran, légère en mémoire
+      const im = new Image();
+      im.onload = () => {
+        const k = Math.min(1, 2048 / Math.max(im.width, im.height));
+        const c = document.createElement('canvas');
+        c.width = Math.round(im.width * k); c.height = Math.round(im.height * k);
+        c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+        this._src = c; this._k = k;
+        this._update();
+      };
+      im.src = this.url;
+    }
     this._update();
   },
   onRemove(map) {
-    this._img.remove();
-    map.off('zoomend viewreset', this._update, this);
+    this._cv.remove();
+    map.off('moveend zoomend viewreset resize', this._update, this);
   },
-  setOpacity(o) { this.opacity = o; if (this._img) this._img.style.opacity = o; },
+  setOpacity(o) { this.opacity = o; if (this._cv) this._cv.style.opacity = o; },
   _update() {
-    if (!this._map || !H) return;
-    const corners = [[0, 0], [this.w, 0], [this.w, this.h], [0, this.h]];
-    const to = corners.map((c) => {
-      const ll = imgToGeo(c);
-      const p = this._map.latLngToLayerPoint(ll);
-      return [p.x, p.y];
-    });
-    try { this._img.style.transform = cssMatrix3d(corners, to); } catch { /* calage dégénéré */ }
+    const map = this._map;
+    if (!map || !H || !this._cv) return;
+    if (this._raf) return;
+    this._raf = requestAnimationFrame(() => { this._raf = 0; this._draw(); });
+  },
+  _draw() {
+    const map = this._map;
+    if (!map || !H || !this._src) return;
+    const size = map.getSize(), m = 0.25; // marge pour le glissement
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const W = Math.round(size.x * (1 + 2 * m)), Hh = Math.round(size.y * (1 + 2 * m));
+    const cv = this._cv;
+    if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(Hh * dpr)) {
+      cv.width = Math.round(W * dpr); cv.height = Math.round(Hh * dpr);
+      cv.style.width = W + 'px'; cv.style.height = Hh + 'px';
+    }
+    const origin = map.containerPointToLayerPoint([-size.x * m, -size.y * m]);
+    L.DomUtil.setPosition(cv, origin);
+    const ctx = cv.getContext('2d');
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    const N = 12, w = this.w, h = this.h, sk = this._k, src = this._src;
+    const P = [];
+    for (let r = 0; r <= N; r++) for (let c = 0; c <= N; c++) {
+      const ip = [(c / N) * w, (r / N) * h];
+      const lp = map.latLngToLayerPoint(imgToGeo(ip));
+      P.push([ip[0] * sk, ip[1] * sk, (lp.x - origin.x) * dpr, (lp.y - origin.y) * dpr]);
+    }
+    const tri = (a, b, c) => {
+      // affine source -> écran pour le triangle (a,b,c)
+      const [x0, y0, u0, v0] = a, [x1, y1, u1, v1] = b, [x2, y2, u2, v2] = c;
+      const d = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0);
+      if (!d) return;
+      const A = ((u1 - u0) * (y2 - y0) - (u2 - u0) * (y1 - y0)) / d;
+      const B = ((u2 - u0) * (x1 - x0) - (u1 - u0) * (x2 - x0)) / d;
+      const Cc = ((v1 - v0) * (y2 - y0) - (v2 - v0) * (y1 - y0)) / d;
+      const D = ((v2 - v0) * (x1 - x0) - (v1 - v0) * (x2 - x0)) / d;
+      const E = u0 - A * x0 - B * y0, F = v0 - Cc * x0 - D * y0;
+      // triangle légèrement agrandi pour masquer les joints
+      const gx = (u0 + u1 + u2) / 3, gy = (v0 + v1 + v2) / 3;
+      const ex = (u, v) => { const dx = u - gx, dy = v - gy, l = Math.hypot(dx, dy) || 1; return [u + (dx / l) * 0.8, v + (dy / l) * 0.8]; };
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.beginPath();
+      const p0 = ex(u0, v0), p1 = ex(u1, v1), p2 = ex(u2, v2);
+      ctx.moveTo(p0[0], p0[1]); ctx.lineTo(p1[0], p1[1]); ctx.lineTo(p2[0], p2[1]); ctx.closePath();
+      ctx.clip();
+      ctx.setTransform(A, Cc, B, D, E, F);
+      // seulement le morceau de photo utile (rapide)
+      const sx = Math.max(0, Math.floor(Math.min(x0, x1, x2)) - 2), sy = Math.max(0, Math.floor(Math.min(y0, y1, y2)) - 2);
+      const sw = Math.min(src.width, Math.ceil(Math.max(x0, x1, x2)) + 2) - sx, sh = Math.min(src.height, Math.ceil(Math.max(y0, y1, y2)) + 2) - sy;
+      if (sw > 0 && sh > 0) ctx.drawImage(src, sx, sy, sw, sh, sx, sy, sw, sh);
+      ctx.restore();
+    };
+    for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) {
+      const a = P[r * (N + 1) + c], b = P[r * (N + 1) + c + 1], d = P[(r + 1) * (N + 1) + c], e = P[(r + 1) * (N + 1) + c + 1];
+      tri(a, b, e); tri(a, e, d);
+    }
   },
 });
 let overlay = null;
@@ -244,7 +309,7 @@ function showTab(name) {
   const g = sec.querySelector('.slot.geo'), p = sec.querySelector('.slot.photo');
   if (g) g.appendChild($('#geomap'));
   if (p) p.appendChild($('#photomap'));
-  setTimeout(() => { geo.invalidateSize(); photo.invalidateSize(); }, 0);
+  setTimeout(() => { geo.invalidateSize(); photo.invalidateSize(); overlay && overlay._map && overlay._update(); }, 0);
   refreshLayers();
   localStorage.setItem('megalonav_tab', name);
   if (name === 'balises') autoDetect();
@@ -1594,6 +1659,24 @@ setInterval(() => {
   el.textContent = (rem < 0 ? '-' : '') + fmtMin(Math.abs(rem)).padStart(4, '0');
   el.classList.toggle('late', rem < 0);
 }, 1000);
+
+// Les cartes suivent toute variation de taille (onglets, rotation, clavier, barre du navigateur) : plus de zones grises
+if (window.ResizeObserver) {
+  let rq = 0;
+  const ro = new ResizeObserver(() => {
+    cancelAnimationFrame(rq);
+    rq = requestAnimationFrame(() => {
+      geo.invalidateSize({ animate: false });
+      photo.invalidateSize({ animate: false });
+      if (overlay && overlay._map) overlay._update();
+    });
+  });
+  ro.observe($('#geomap'));
+  ro.observe($('#photomap'));
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') setTimeout(() => { geo.invalidateSize(); photo.invalidateSize(); overlay && overlay._map && overlay._update(); }, 100);
+});
 
 // ---------------------------------------------------------------- démarrage
 (async function init() {

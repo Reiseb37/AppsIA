@@ -17,8 +17,9 @@ main { flex: 1; position: relative; overflow: hidden; }
 .slot { flex: 1; position: relative; min-height: 0; }
 .slot.half { flex: 1 1 50%; border-bottom: 2px solid var(--line); }
 .map { position: absolute; inset: 0; background: #222; }
-.panel { background: var(--panel); border-top: 1px solid var(--line); padding: 8px; max-height: 48%; overflow: auto; }
-.panel.compact { max-height: none; }
+.panel { flex: 0 1 auto; min-height: 0; background: var(--panel); border-top: 1px solid var(--line); padding: 8px; max-height: 48%; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+.panel.compact { max-height: 58%; }
+.slot { min-height: 120px; }
 .row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 4px 0; }
 .row.small { font-size: 13px; }
 button, .file { background: #21262d; color: var(--fg); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; font-size: 15px; cursor: pointer; flex: 1 1 auto; text-align: center; }
@@ -51,7 +52,7 @@ nav button.active { color: var(--accent); font-weight: 700; box-shadow: inset 0 
 .hud .leg:empty { display: none; }
 .seg button { flex: 1; }
 #tab-course .slot.full { flex: 1; }
-#toast { position: fixed; left: 50%; bottom: 80px; transform: translateX(-50%); background: #000d; color: #fff; padding: 10px 14px; border-radius: 10px; font-size: 14px; z-index: 2000; opacity: 0; transition: opacity .3s; pointer-events: none; max-width: 90%; }
+#toast { position: fixed; left: 50%; top: calc(54px + env(safe-area-inset-top)); transform: translateX(-50%); background: #000d; color: #fff; padding: 10px 14px; border-radius: 10px; font-size: 14px; z-index: 2000; opacity: 0; transition: opacity .3s; pointer-events: none; max-width: 90%; }
 #toast.show { opacity: 1; }
 #busy { position: fixed; inset: 0; background: #0009; z-index: 3000; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; }
 .spinner { width: 42px; height: 42px; border: 4px solid #fff3; border-top-color: var(--accent); border-radius: 50%; animation: spin 1s linear infinite; }
@@ -101,3 +102,11 @@ nav button.active { color: var(--accent); font-weight: 700; box-shadow: inset 0 
 .kp-grid button { font-size: 28px; font-weight: 700; padding: 14px 0; border-radius: 12px; }
 .kp-foot { display: flex; gap: 8px; margin-top: 8px; }
 .kp-foot button { flex: 1; padding: 10px; }
+
+/* fiabilité affichage mobile */
+button, .file { min-height: 42px; line-height: 1.15; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.row > * { min-width: 0; }
+.leaflet-container { touch-action: none; }
+input[type=time] { min-width: 110px; }
+nav button { min-height: 44px; }
+.hud .target:empty { display: none; }
