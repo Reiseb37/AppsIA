@@ -41,7 +41,7 @@ const S = Object.assign(
   loadState() || {}
 );
 S.settings = { ...DEFAULT_SETTINGS, ...S.settings };
-export const VERSION = 'v2.1';
+export const VERSION = 'v2.2';
 document.getElementById('appVer').textContent = VERSION;
 
 // ---------------------------------------------------------------- mise à jour de l'appli
@@ -442,7 +442,7 @@ $('#fileGallery').addEventListener('change', onPhotoFile);
 function recomputeH() {
   H = Hinv = null;
   const real = S.cal.filter((c) => !c.v);
-  const used = real.length >= 4 && !S.cal.some((c) => c.fit) ? real : S.cal;
+  const used = real.length >= 4 ? real : S.cal;
   if (used.length >= 2) {
     ensureProj();
     try {
