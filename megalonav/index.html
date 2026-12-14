@@ -129,6 +129,7 @@
       <div class="slot geo"></div>
       <div class="panel">
         <div class="grid2">
+          <label>Arrivée avant (heure)<input class="setFinishAt" type="time"></label>
           <label>Durée (min)<input id="setDuration" type="number" step="5"></label>
           <label>Marge sécurité (min)<input id="setMargin" type="number" step="1"></label>
           <label>Allure chemin (min/km)<input id="setPace" type="number" step="0.1"></label>
@@ -165,7 +166,7 @@
           <button id="btnGpxLeg">GPX</button>
         </div>
         <div class="row small">
-          <button id="btnStart">▶ Départ chrono</button>
+          <label class="chk">Arrivée avant <input class="setFinishAt" type="time"></label>
           <label class="chk"><input type="checkbox" id="chkFollow" checked> Suivre</label>
           <label class="chk"><input type="checkbox" id="chkWake"> Écran allumé</label>
           <label class="chk">Plan<input type="range" id="rngOpacity" min="0" max="1" step="0.05"></label>

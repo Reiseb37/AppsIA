@@ -88,6 +88,10 @@ for (const mode of ['direct', 'chemins', 'mixte']) {
 }
 const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#btnGpxLeg')]);
 await dl.saveAs('/tmp/e2e/leg.gpx');
+const tt = new Date(Date.now() + 90 * 60000); const hhmm = String(tt.getHours()).padStart(2,'0') + ':' + String(tt.getMinutes()).padStart(2,'0');
+await page.fill('#tab-course .setFinishAt', hhmm); await page.dispatchEvent('#tab-course .setFinishAt', 'change');
+await page.waitForTimeout(1200);
+console.log('arrivée', hhmm, '| chrono', await page.textContent('#chrono'), '| toast', await page.textContent('#toast'));
 await page.click('#btnPunch');
 await page.click('#btnReplan');
 await page.waitForFunction(() => document.querySelector('#busy').classList.contains('hidden'), null, { timeout: 120000 });

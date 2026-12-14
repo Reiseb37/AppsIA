@@ -41,7 +41,7 @@ const S = Object.assign(
   loadState() || {}
 );
 S.settings = { ...DEFAULT_SETTINGS, ...S.settings };
-export const VERSION = 'v2.2';
+export const VERSION = 'v2.3';
 document.getElementById('appVer').textContent = VERSION;
 
 // ---------------------------------------------------------------- mise à jour de l'appli
@@ -1290,7 +1290,8 @@ $('#btnPlan').addEventListener('click', async () => {
     const { nodes, T } = await computeMatrix();
     const scores = nodes.map((id) => S.controls.find((c) => c.id === id)?.score || 0);
     busy('Optimisation du circuit…');
-    const budget = S.duration - S.margin;
+    const budget = (S.finishAt ? Math.min(S.duration, remainingMin()) : S.duration) - S.margin;
+    if (budget <= 0) throw new Error('l’heure d’arrivée est déjà passée');
     const res = await call('optimize', { T, scores, start: 0, finish: 1, budget, visited: [] });
     const order = res.route.slice(1, -1).map((i) => nodes[i]);
     const legs = await routeLegs(order);
@@ -1343,7 +1344,7 @@ function renderPlanList() {
   const skipped = PC().filter((c) => !S.plan.order.includes(c.id) && !visited.has(c.id));
   const total = PC().reduce((a, c) => a + c.score, 0);
   const dist = S.plan.legs.reduce((a, l) => a + l.len, 0);
-  $('#planInfo').innerHTML = `<b>${S.plan.score} / ${total} pts</b> · ${S.plan.order.length} balises · ${fmtM(dist)} · estimé <b>${fmtMin(S.plan.time)}</b> (budget ${S.duration - S.margin} min)` +
+  $('#planInfo').innerHTML = `<b>${S.plan.score} / ${total} pts</b> · ${S.plan.order.length} balises · ${fmtM(dist)} · estimé <b>${fmtMin(S.plan.time)}</b> (budget ${Math.round((S.finishAt ? Math.min(S.duration, remainingMin()) : S.duration) - S.margin)} min)` +
     (skipped.length ? `<br>Laissées : ${skipped.map((c) => c.num + (c.score === 5 ? '★' : '')).join(', ')}` : '');
 }
 
@@ -1361,6 +1362,27 @@ $$('#modeSeg button').forEach((b) => {
 function elapsedMin() {
   return S.race.startTime ? (Date.now() - S.race.startTime) / 60000 : 0;
 }
+// Temps restant (min) : jusqu'à l'heure d'arrivée saisie, sinon durée moins chrono
+function remainingMin() {
+  if (S.finishAt) {
+    const [hh, mm] = S.finishAt.split(':').map(Number);
+    const t = new Date();
+    t.setHours(hh, mm, 0, 0);
+    let rem = (t - Date.now()) / 60000;
+    if (rem < -12 * 60) rem += 24 * 60; // arrivée après minuit
+    return rem;
+  }
+  return S.duration - elapsedMin();
+}
+$$('.setFinishAt').forEach((el) => {
+  el.value = S.finishAt || '';
+  el.addEventListener('change', () => {
+    S.finishAt = el.value || null;
+    $$('.setFinishAt').forEach((o) => { o.value = el.value; });
+    save();
+    toast(S.finishAt ? `Arrivée avant ${S.finishAt} : il reste ${fmtMin(remainingMin())}` : 'Heure d’arrivée effacée');
+  });
+});
 
 function currentXY() {
   if (gps && proj) return proj.toXY(gps.lat, gps.lon);
@@ -1428,7 +1450,7 @@ $('#btnReplan').addEventListener('click', async () => {
     const ids = ['pos', 'finish', ...ctl.map((c) => c.id)];
     const scores = ids.map((id) => S.controls.find((c) => c.id === id)?.score || 0);
     const visitedIdx = ids.map((id, i) => (S.race.visited.includes(id) ? i : -1)).filter((i) => i >= 0);
-    const budget = S.duration - S.margin - elapsedMin();
+    const budget = remainingMin() - S.margin;
     const res = await call('optimize', { T: T0, scores, start: 0, finish: 1, budget, visited: visitedIdx });
     const order = res.route.slice(1, -1).map((i) => ids[i]);
     const legs = await routeLegs(order, from);
@@ -1479,12 +1501,6 @@ $('#btnGpxPlan').addEventListener('click', () => {
   download('megalonight-circuit.gpx', buildGPX('Megalonight circuit', [{ name: 'Circuit', pts: denseLL(all) }], wpts));
 });
 
-$('#btnStart').addEventListener('click', () => {
-  if (S.race.startTime && !confirm('Relancer le chrono à zéro ?')) return;
-  S.race.startTime = Date.now();
-  save();
-  toast('Chrono lancé');
-});
 
 $('#rngOpacity').value = S.opacity;
 $('#rngOpacityCal').value = S.opacity;
@@ -1571,7 +1587,7 @@ function updateInfos() {
 }
 
 setInterval(() => {
-  const rem = S.duration - elapsedMin();
+  const rem = remainingMin();
   const el = $('#chrono');
   el.textContent = (rem < 0 ? '-' : '') + fmtMin(Math.abs(rem)).padStart(4, '0');
   el.classList.toggle('late', rem < 0);
