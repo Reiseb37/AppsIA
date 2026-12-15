@@ -41,7 +41,7 @@ const S = Object.assign(
   loadState() || {}
 );
 S.settings = { ...DEFAULT_SETTINGS, ...S.settings };
-export const VERSION = 'v2.9';
+export const VERSION = 'v3.0';
 document.getElementById('appVer').textContent = VERSION;
 
 // ---------------------------------------------------------------- mise à jour de l'appli
@@ -1602,6 +1602,11 @@ $('#btnPunch').addEventListener('click', () => {
   save();
   refreshLayers();
   if (next) $('#btnGo').click();
+  if (watchOn()) {
+    const nc = next && S.controls.find((c) => c.id === next), from = currentXY();
+    const info = nc && from ? `→ ${nc.num} (${nc.score} pt) · ${fmtM(distXY(from, cXY(nc)))} · Az ${Math.round(bearingXY(from, cXY(nc)))}°` : 'Direction arrivée';
+    alertAll(`${t.num} pointée ✓`, info, [150], 'punch');
+  }
   toast(`${t.num} pointée ✓${next ? ' · suivante : ' + S.controls.find((c) => c.id === next).num : ' · direction arrivée'} (erreur ? touche ↩ Annuler)`, 4000);
 });
 
@@ -1732,6 +1737,7 @@ async function checkReady2() {
   ok(!!(navigator.serviceWorker && navigator.serviceWorker.controller), 'Appli disponible sans réseau', 'ferme puis rouvre l’appli une fois');
   ok(matchMedia('(display-mode: standalone)').matches, 'Appli installée sur l’écran d’accueil', 'menu ⋮ de Chrome, Ajouter à l’écran d’accueil');
   ok(!!gps && Date.now() - lastFix < 60000, 'GPS reçu', 'autorise la position et sors dehors');
+  ok(watchOn(), 'Alertes sur la montre activées', 'coche ⌚ Alertes sur la montre');
   ok(heading != null, 'Boussole active (flèche de cap)', 'bouge le téléphone en forme de 8');
   try {
     if (navigator.getBattery) { const b = await navigator.getBattery(); ok(b.level >= 0.9 || b.charging, `Batterie ${Math.round(b.level * 100)} %`, 'pars à 100 % avec une batterie externe'); }
@@ -1904,10 +1910,35 @@ setInterval(() => {
   if (lost && !gpsLostWarned) {
     gpsLostWarned = true;
     $('#gpsInfo').textContent = 'GPS perdu';
-    navigator.vibrate && navigator.vibrate([400, 200, 400]);
+    alertAll('GPS perdu', 'Garde l’écran allumé et l’appli ouverte', [400, 200, 400], 'gps');
     toast('GPS perdu depuis 30 s : garde l’écran allumé et l’appli ouverte', 5000);
   }
 }, 5000);
+
+// Alerte = vibration du téléphone + notification système, qu'Android recopie sur la montre (Pixel Watch).
+const watchOn = () => localStorage.getItem('megalonav_watch') === '1' && 'Notification' in window && Notification.permission === 'granted';
+async function alertAll(title, body, pattern, tag) {
+  navigator.vibrate && navigator.vibrate(pattern);
+  if (!watchOn()) return;
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    await reg.showNotification(title, { body, tag: tag || 'mn', renotify: true, vibrate: pattern, icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', silent: false });
+  } catch (e) { console.warn(e); }
+}
+async function setWatch(on) {
+  if (on) {
+    if (!('Notification' in window)) { toast('Notifications non disponibles ici'); return showWatch(); }
+    const p = await Notification.requestPermission();
+    if (p !== 'granted') { toast('Notifications refusées : autorise-les dans les réglages de l’appli', 5000); localStorage.setItem('megalonav_watch', '0'); return showWatch(); }
+    localStorage.setItem('megalonav_watch', '1');
+    showWatch();
+    alertAll('Megalo-Nav ⌚', 'Test : si ta montre vibre, les alertes de course y arriveront aussi', [300, 150, 300], 'test');
+  } else { localStorage.setItem('megalonav_watch', '0'); showWatch(); }
+}
+function showWatch() { $$('.chkWatch').forEach((c) => { c.checked = watchOn(); }); }
+$$('.chkWatch').forEach((c) => c.addEventListener('change', (e) => setWatch(e.target.checked)));
+$$('.btnWatchTest').forEach((b) => b.addEventListener('click', () => { if (!watchOn()) return setWatch(true); alertAll('Megalo-Nav ⌚', 'Test de vibration sur la montre', [300, 150, 300], 'test'); }));
+showWatch();
 
 let nearNotified = null;
 function checkNear(dist, t) {
@@ -1915,7 +1946,7 @@ function checkNear(dist, t) {
   $('#btnPunch').classList.toggle('pulse', near && !(lastPunch && Date.now() - lastPunch.t < UNDO_MS));
   if (near && nearNotified !== t.id) {
     nearNotified = t.id;
-    navigator.vibrate && navigator.vibrate([200, 100, 200, 100, 200]);
+    alertAll(`Balise ${t.num} à ${Math.round(dist)} m`, 'Pense à pointer', [200, 100, 200, 100, 200], 'near');
     toast(`Balise ${t.num} à ${Math.round(dist)} m : touche ✓ Pointée`, 4000);
   }
 }
@@ -1939,7 +1970,7 @@ function showHome() {
   el.textContent = lvl === 2 ? `🏁 RENTRE MAINTENANT · arrivée à ${fmtMin(homeMin)}` : `🏁 Arrivée à ${fmtMin(homeMin)} · marge ${fmtMin(Math.max(0, slack))}`;
   el.className = 'home' + (lvl === 2 ? ' alert' : lvl === 1 ? ' warn' : '');
   if (lvl > homeLevel) {
-    navigator.vibrate && navigator.vibrate(lvl === 2 ? [800, 200, 800, 200, 800] : [400, 200, 400]);
+    alertAll(lvl === 2 ? '🏁 RENTRE MAINTENANT' : '🏁 Plus que 15 min de marge', `Arrivée à ${fmtMin(homeMin)} de trajet`, lvl === 2 ? [800, 200, 800, 200, 800] : [400, 200, 400], 'home');
     toast(lvl === 2 ? 'Il est temps de rentrer à l’arrivée !' : 'Plus que 15 min de marge pour rentrer', 6000);
   }
   homeLevel = lvl;

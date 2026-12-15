@@ -1,0 +1,16 @@
+import { chromium } from 'playwright-core';
+const browser = await chromium.launch({ executablePath: '/opt/pw-browsers/chromium' });
+const ctx = await browser.newContext({ viewport: { width: 412, height: 860 } });
+await ctx.grantPermissions(['notifications'], { origin: 'http://localhost:8080' });
+const page = await ctx.newPage();
+const errors = [];
+page.on('pageerror', (e) => errors.push(e.message));
+await page.goto('http://localhost:8080/');
+await page.waitForFunction(() => window.__mn);
+await page.evaluate(() => navigator.serviceWorker.ready);
+await page.click('[data-tab=zone]');
+await page.locator('#tab-zone .chkWatch').check();
+await page.waitForTimeout(1500);
+const n = await page.evaluate(async () => (await (await navigator.serviceWorker.ready).getNotifications()).map((x) => x.title + ' | ' + x.body));
+console.log('notifications', n, 'perm', await page.evaluate(() => Notification.permission), 'errors', errors);
+await browser.close();

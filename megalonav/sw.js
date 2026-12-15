@@ -1,5 +1,5 @@
 // Service worker : appli hors ligne + cache des tuiles de carte.
-const SHELL = 'shell-v22';
+const SHELL = 'shell-v23';
 const TILES = 'tiles-v1';
 const FILES = [
   './', 'index.html', 'css/app.css', 'manifest.webmanifest',
@@ -45,4 +45,10 @@ self.addEventListener('fetch', (e) => {
       return Promise.race([net, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 4000))]);
     }));
   }
+});
+
+// toucher une notification (téléphone ou montre) ramène l'appli au premier plan
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((cs) => (cs.length ? cs[0].focus() : self.clients.openWindow('./'))));
 });
