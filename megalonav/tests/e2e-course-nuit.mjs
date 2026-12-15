@@ -126,7 +126,7 @@ await page.locator('#segGrid button').nth(2).click(); await page.waitForTimeout(
 console.log('seg', await page.textContent('#segInfo'));
 await page.click('#segMode [data-mode=chemins]'); await page.waitForTimeout(300); await idle(); await page.waitForTimeout(300);
 console.log('seg chemins', await page.textContent('#segInfo'));
-{ const [d] = await Promise.all([page.waitForEvent('download'), page.click('#btnSegGpx')]); console.log('seg gpx', d.suggestedFilename()); }
+{ const [d] = await Promise.all([page.waitForEvent('download'), page.click('#btnSegGpx')]); await d.saveAs('/tmp/e2e/seg.gpx'); console.log('seg gpx', d.suggestedFilename()); }
 await page.screenshot({ path: 'shot-troncon.png' });
 await page.click('[data-tab=course]'); await page.waitForTimeout(300);
 console.log('home', await page.textContent('#hudHome'));

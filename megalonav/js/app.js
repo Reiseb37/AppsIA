@@ -41,7 +41,7 @@ const S = Object.assign(
   loadState() || {}
 );
 S.settings = { ...DEFAULT_SETTINGS, ...S.settings };
-export const VERSION = 'v3.2';
+export const VERSION = 'v3.3';
 document.getElementById('appVer').textContent = VERSION;
 
 // ---------------------------------------------------------------- mise à jour de l'appli
@@ -1655,6 +1655,20 @@ $('#btnReplan').addEventListener('click', async () => {
   }
 });
 
+// Un seul nom, court et unique, pour le fichier, le parcours et la trace :
+// c'est ce nom qu'Outdooractive et la montre affichent.
+function gpxName(label) {
+  const d = new Date();
+  return `MN ${String(d.getHours()).padStart(2, '0')}h${String(d.getMinutes()).padStart(2, '0')} ${label}`;
+}
+function gpxOut(label, pts, wpts, desc) {
+  const name = gpxName(label);
+  const file = name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9h-]+/g, '_').replace(/_+$/, '') + '.gpx';
+  download(file, buildGPX(name, [{ name, pts: denseLL(pts) }], wpts, desc));
+  return name;
+}
+const modeLabel = (m) => ({ direct: 'Direct', mixte: 'Mixte', chemins: 'Chemins' }[m] || m);
+
 function download(name, text) {
   const blob = new Blob([text], { type: 'application/gpx+xml' });
   const a = document.createElement('a');
@@ -1672,7 +1686,7 @@ $('#btnGpxLeg').addEventListener('click', () => {
   const t = S.controls.find((c) => c.id === currentLeg.target);
   const ll = cLL(t);
   const name = `Vers ${t.num} (${currentLeg.mode})`;
-  download(`balise-${t.num}-${currentLeg.mode}.gpx`, buildGPX(name, [{ name, pts: denseLL(currentLeg.pts) }], [{ name: `${t.num} (${t.score} pt)`, lat: ll.lat, lon: ll.lng }]));
+  gpxOut(`vers ${t.num} ${modeLabel(currentLeg.mode)} ${fmtM(currentLeg.len)}`, currentLeg.pts, [{ name: `${t.num} (${t.score} pt)`, lat: ll.lat, lon: ll.lng }], `Tronçon jusqu’à la balise ${t.num} (${t.score} pt), mode ${modeLabel(currentLeg.mode)}`);
 });
 
 $('#btnGpxPlan').addEventListener('click', () => {
@@ -1686,7 +1700,7 @@ $('#btnGpxPlan').addEventListener('click', () => {
   });
   const f = cLL(finishNode());
   wpts.push({ name: 'Arrivee', lat: f.lat, lon: f.lng });
-  download('megalonight-circuit.gpx', buildGPX('Megalonight circuit', [{ name: 'Circuit', pts: denseLL(all) }], wpts));
+  gpxOut(`Circuit ${S.plan.order.length} bal ${S.plan.score}pts`, all, wpts, `Circuit complet Mégal'O Night : ${S.plan.order.length} balises, ${S.plan.score} pts, du départ à l’arrivée`);
 });
 
 // ---------------------------------------------------------------- 6. TRONÇON
@@ -1745,7 +1759,7 @@ $('#btnSegGpx').addEventListener('click', () => {
   const end = segLeg.pts[segLeg.pts.length - 1];
   const ll = Array.isArray(end) ? { lat: end[0], lng: end[1] } : end;
   const name = `Vers ${segLeg.name} (${segLeg.mode})`;
-  download(`troncon-${segLeg.name}-${segLeg.mode}.gpx`, buildGPX(name, [{ name, pts: denseLL(segLeg.pts) }], [{ name: segLeg.name, lat: ll.lat, lon: ll.lng }]));
+  gpxOut(`vers ${segLeg.name === 'Arrivee' ? 'Arrivee' : segLeg.name} ${modeLabel(segLeg.mode)} ${fmtM(segLeg.len)}`, segLeg.pts, [{ name: segLeg.name, lat: ll.lat, lon: ll.lng }], `Tronçon depuis ma position, mode ${modeLabel(segLeg.mode)}`);
   toast('GPX du tronçon enregistré : ouvre-le avec Outdooractive', 3500);
 });
 
@@ -1768,7 +1782,8 @@ $('#btnGpxRest').addEventListener('click', () => {
   if (f) wpts.push({ name: 'Arrivee', lat: f.lat, lon: f.lng });
   if (all.length < 2) return toast('Plus de tracé à exporter : touche 🔄 pour refaire le circuit');
   const hh = new Date().toTimeString().slice(0, 5).replace(':', 'h');
-  download(`megalonight-reste-${hh}.gpx`, buildGPX(`Megalonight reste ${hh}`, [{ name: 'Circuit restant', pts: denseLL(all) }], wpts));
+  const pts = wpts.length - 1, sc = S.plan.order.filter((id) => !S.race.visited.includes(id)).reduce((a, id) => a + (S.controls.find((c) => c.id === id)?.score || 0), 0);
+  gpxOut(`Reste ${pts} bal ${sc}pts`, all, wpts, `Circuit restant depuis ma position jusqu’à l’arrivée : ${pts} balises, ${sc} pts`);
   toast(`GPX du circuit restant : ${k} balises jusqu’à l’arrivée. Ouvre-le avec Outdooractive.`, 4000);
 });
 
