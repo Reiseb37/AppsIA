@@ -49,6 +49,9 @@
             <button id="btnTiles">Fond hors ligne</button>
           </div>
           <div class="row">
+            <button class="btnExtendZone hidden">⬇ Étendre la zone à toute la carte</button>
+          </div>
+          <div class="row">
             <label class="chk"><input type="checkbox" id="chkGrid"> Voir la grille de terrain</label>
           </div>
           <div class="row">
@@ -180,6 +183,9 @@
           <button id="btnPlan" class="primary big">⚡ Calculer le circuit optimal</button>
         </div>
         <div class="row">
+          <button class="btnExtendZone hidden">⬇ Étendre la zone à toute la carte</button>
+        </div>
+        <div class="row">
           <button id="btnGpxPlan" class="ghost">📤 GPX du circuit</button>
         </div>
         <div id="planInfo" class="info card"></div>
@@ -228,17 +234,19 @@
           <button id="btnGpxRest" title="GPX du circuit restant jusqu’à l’arrivée">📤 GPX</button>
         </div>
         <div id="replanInfo" class="hint"></div>
+        <div class="card simCard">
+          <div class="row">
+            <label class="chk"><input type="checkbox" id="chkSim"> 🧪 Simulation (fausse position)</label>
+          </div>
+          <div class="row"><button id="btnSimStep" class="hidden">▶ Avancer de 100 m</button></div>
+          <div id="simInfo" class="hint"></div>
+        </div>
         <details class="more">
           <summary>Plus d’options</summary>
           <div class="row">
             <button id="btnGo">Recalculer l’itinéraire</button>
             <button id="btnGpxLeg">GPX du tronçon</button>
           </div>
-          <div class="row small">
-            <label class="chk"><input type="checkbox" id="chkSim"> 🧪 Simulation</label>
-            <button id="btnSimStep" class="hidden">▶ Avancer 100 m</button>
-          </div>
-          <div id="simInfo" class="hint"></div>
           <div class="row small">
             <label class="chk"><input type="checkbox" class="chkWatch"> ⌚ Alertes sur la montre</label>
             <button class="btnWatchTest">Tester la montre</button>

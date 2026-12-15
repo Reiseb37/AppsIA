@@ -76,6 +76,12 @@ await page.screenshot({ path: '/tmp/e2e/shot-4-plan.png' });
   }
   console.log('points de trace dans la zone interdite :', inZone, '| segments le long de la route interdite :', alongRoute);
 }
+// zone trop petite : balises hors zone
+await page.click('[data-tab=plan]'); await page.waitForTimeout(300);
+const bb0 = await page.evaluate(() => { const b = { ...window.__mn.S.bbox }; const S = window.__mn.S; S.bbox = { s: b.s, w: b.w, n: b.n, e: (b.w + b.e) / 2 + 0.001 }; return b; });
+await page.click('#btnPlan'); await page.waitForTimeout(800); await page.waitForFunction(() => document.querySelector('#busy').classList.contains('hidden'), null, { timeout: 120000 });
+console.log('hors zone :', await page.textContent('#toast'), '| bouton étendre', await page.isVisible('#tab-plan .btnExtendZone'));
+await page.evaluate((b) => { window.__mn.S.bbox = b; }, bb0);
 // course + simulation
 await page.click('[data-tab=course]');
 const idle = () => page.waitForFunction(() => document.querySelector('#busy').classList.contains('hidden'), null, { timeout: 120000 });

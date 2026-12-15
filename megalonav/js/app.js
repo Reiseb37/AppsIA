@@ -41,7 +41,7 @@ const S = Object.assign(
   loadState() || {}
 );
 S.settings = { ...DEFAULT_SETTINGS, ...S.settings };
-export const VERSION = 'v4.0';
+export const VERSION = 'v4.1';
 document.getElementById('appVer').textContent = VERSION;
 
 // ---------------------------------------------------------------- mise à jour de l'appli
@@ -323,6 +323,7 @@ function showTab(name) {
   if (name === 'balises') autoDetect();
   if (name === 'course') { requestWake(); updateHud(); }
   if (name === 'zone') setTimeout(checkReady2, 500);
+  if (name === 'plan' && gridInfo) zoneCheck();
   showRef();
   showAxes();
   updateExpress();
@@ -408,7 +409,7 @@ $('#btnZone').addEventListener('click', async () => {
   let b = geo.getBounds();
   const c = b.getCenter();
   const kmLat = 1 / 110.574, kmLon = 1 / (111.32 * Math.cos((c.lat * Math.PI) / 180));
-  const maxKm = 7;
+  const maxKm = 8.5;
   let s = b.getSouth(), n = b.getNorth(), w = b.getWest(), e = b.getEast();
   if ((n - s) / kmLat > maxKm) { s = c.lat - (maxKm / 2) * kmLat; n = c.lat + (maxKm / 2) * kmLat; }
   if ((e - w) / kmLon > maxKm) { w = c.lng - (maxKm / 2) * kmLon; e = c.lng + (maxKm / 2) * kmLon; }
@@ -536,6 +537,14 @@ function recomputeH() {
         try {
           const d = real.map((c) => { const q = applyH(H, c.img), g = proj.toXY(c.geo[0], c.geo[1]); return [g[0] - q[0], g[1] - q[1]]; });
           W = fitWarp(real.map((c) => c.img), d);
+          // garde-fou : la correction ne doit pas déformer la carte de plus de 150 m
+          const { w: pw, h: ph } = S.photo || { w: 0, h: 0 };
+          let worst = 0;
+          for (const q of [[0, 0], [pw, 0], [pw, ph], [0, ph], [pw / 2, ph / 2], [pw / 2, 0], [pw / 2, ph], [0, ph / 2], [pw, ph / 2]]) {
+            const a = applyH(H, q), b = fwdWarp(H, W, q);
+            worst = Math.max(worst, Math.hypot(a[0] - b[0], a[1] - b[1]));
+          }
+          if (worst > 150) { W = null; throw new Error('plis'); }
           S._kind = t.kind + ' + plis';
           S._rmsH = t.rms;
           S._res = real.map(() => 0); S._rms = 0;
@@ -609,7 +618,7 @@ photo.on('click', (e) => {
   }
 });
 geo.on('click', (e) => {
-  if (currentTab === 'course' && simOn) return setSimPos(e.latlng.lat, e.latlng.lng);
+  if ((currentTab === 'course' || currentTab === 'troncon') && simOn) return setSimPos(e.latlng.lat, e.latlng.lng);
   if (currentTab !== 'calage' || sim) return;
   if (!pendingCal) return toast('Touche d’abord un repère sur la photo (en haut), ou utilise 🎯 Viser');
   addCalPair(pendingCal, e.latlng);
@@ -1371,8 +1380,21 @@ function checkReady(needStart = true) {
 }
 
 // Nœuds : 0 = départ, 1 = arrivée, 2.. = balises
+// Balises, départ, arrivée : dans la zone téléchargée ?
+function inZone(c) {
+  const ll = cLL(c);
+  if (!ll || !S.bbox) return false;
+  return ll.lat > S.bbox.s && ll.lat < S.bbox.n && ll.lng > S.bbox.w && ll.lng < S.bbox.e;
+}
+function zoneCheck() {
+  const out = PC().filter((c) => !inZone(c));
+  const startOut = S.start && !inZone(S.start), finishOut = finishNode() && !inZone(finishNode());
+  const bad = out.length || startOut || finishOut;
+  $$('.btnExtendZone').forEach((b) => b.classList.toggle('hidden', !bad));
+  return { out, startOut, finishOut };
+}
 async function computeMatrix() {
-  const ctl = PC();
+  const ctl = PC().filter(inZone);
   const pts = [cXY(S.start), cXY(finishNode()), ...ctl.map(cXY)];
   const isControl = [false, false, ...ctl.map(() => true)];
   const T = await call('matrix', { points: pts, isControl, settings: S.settings, mode: 'mixte' }, (p) => busy(`Calcul des temps entre balises… ${Math.round(p * 100)} %`));
@@ -1397,6 +1419,11 @@ async function routeLegs(order, fromXY) {
 
 $('#btnPlan').addEventListener('click', async () => {
   if (!checkReady()) return;
+  const zc = zoneCheck();
+  if (zc.startOut || zc.finishOut) {
+    return toast(`${zc.startOut ? 'Le départ' : 'L’arrivée'} est hors de la zone téléchargée. Touche « ⬇ Étendre la zone » (réseau nécessaire), ou vérifie le calage.`, 7000);
+  }
+  if (zc.out.length) toast(`Balises hors de la zone téléchargée, ignorées : ${zc.out.map((c) => c.num).join(', ')}. Touche « ⬇ Étendre la zone » pour les inclure.`, 7000);
   try {
     busy('Calcul des temps entre balises…');
     const { nodes, T } = await computeMatrix();
@@ -1639,7 +1666,7 @@ $('#btnReplan').addEventListener('click', async () => {
     }
     const { nodes } = S.plan;
     // nouvelle matrice : nœud 0 = position actuelle (remplace le départ)
-    const ctl = PC();
+    const ctl = PC().filter(inZone);
     const pts = [from, cXY(finishNode()), ...ctl.map(cXY)];
     const T0 = await call('matrix', { points: pts, isControl: [false, false, ...ctl.map(() => true)], settings: S.settings, mode: 'mixte' }, (p) => busy(`Temps entre balises… ${Math.round(p * 100)} %`));
     const ids = ['pos', 'finish', ...ctl.map((c) => c.id)];
@@ -1820,6 +1847,28 @@ $('#chkWake').addEventListener('change', async (e) => {
   else { wakeLock && wakeLock.release(); wakeLock = null; }
 });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && currentTab === 'course') requestWake(); });
+
+// ---------------------------------------------------------------- ÉTENDRE LA ZONE À TOUTE LA CARTE
+async function extendZone() {
+  const lls = [];
+  if (H && S.photo) for (const p of [[0, 0], [S.photo.w, 0], [S.photo.w, S.photo.h], [0, S.photo.h]]) lls.push(imgToGeo(p));
+  for (const b of Object.values(baked)) if (b && b.quad && proj) for (const q of b.quad) { const [a, o] = xyToLL(q); lls.push(L.latLng(a, o)); }
+  for (const c of [...PC(), S.start, S.finish]) { const ll = c && cLL(c); if (ll) lls.push(ll); }
+  if (!lls.length) return toast('Cale d’abord la carte');
+  let s = Math.min(...lls.map((l) => l.lat)), n = Math.max(...lls.map((l) => l.lat));
+  let w = Math.min(...lls.map((l) => l.lng)), e = Math.max(...lls.map((l) => l.lng));
+  if (S.bbox) { s = Math.min(s, S.bbox.s); n = Math.max(n, S.bbox.n); w = Math.min(w, S.bbox.w); e = Math.max(e, S.bbox.e); }
+  const mLat = 0.3 / 110.574, mLon = 0.3 / (111.32 * Math.cos((s * Math.PI) / 180));
+  const box = L.latLngBounds([s - mLat, w - mLon], [n + mLat, e + mLon]);
+  const origGet = geo.getBounds;
+  geo.fitBounds(box, { animate: false });
+  geo.getBounds = () => box;
+  try { $('#btnZone').click(); await new Promise((r) => setTimeout(r, 300)); await idleBusy(); } finally { geo.getBounds = origGet; }
+  if (navigator.onLine) { $('#btnTiles').click(); await new Promise((r) => setTimeout(r, 300)); await idleBusy(); }
+  const zc = zoneCheck();
+  toast(zc.out.length || zc.startOut || zc.finishOut ? 'La carte dépasse encore la zone (8,5 km max) : vérifie le calage' : 'Zone étendue : toute la carte est couverte', 5000);
+}
+$$('.btnExtendZone').forEach((b) => b.addEventListener('click', extendZone));
 
 // ---------------------------------------------------------------- PRÉPARATION ZONE + PRÊT POUR SAMEDI
 const idleBusy = () => new Promise((res) => { const t = setInterval(() => { if ($('#busy').classList.contains('hidden')) { clearInterval(t); res(); } }, 300); });
