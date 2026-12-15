@@ -41,7 +41,7 @@ const S = Object.assign(
   loadState() || {}
 );
 S.settings = { ...DEFAULT_SETTINGS, ...S.settings };
-export const VERSION = 'v3.4';
+export const VERSION = 'v4.0';
 document.getElementById('appVer').textContent = VERSION;
 
 // ---------------------------------------------------------------- mise à jour de l'appli

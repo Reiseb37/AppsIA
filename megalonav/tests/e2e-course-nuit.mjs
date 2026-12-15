@@ -140,7 +140,7 @@ await page.click('[data-tab=zone]'); await page.waitForTimeout(1200); console.lo
 await page.click('[data-tab=calage]'); await page.waitForTimeout(500); console.log('express', await page.textContent('#exStep'), '|', await page.textContent('#exGo')); await page.screenshot({ path: 'shot-calage.png' });
 await page.click('[data-tab=balises]'); await page.waitForTimeout(500); await page.screenshot({ path: 'shot-balises.png' });
 await page.click('[data-tab=calage]'); await page.waitForTimeout(300);
-await page.click('#btnKeepRef'); await page.waitForTimeout(800);
+await page.click('#tab-calage details.more summary'); await page.click('#btnKeepRef'); await page.waitForTimeout(800);
 console.log('ref toast', await page.textContent('#toast'));
 await page.setInputFiles('#filePhoto', '/home/user/megalonav/tests/fixtures/photo.jpg'); await page.waitForTimeout(1500);
 await page.click('[data-tab=calage]'); await page.waitForTimeout(800);
@@ -148,9 +148,15 @@ console.log('refPane canvas', await page.evaluate(() => !!document.querySelector
 await page.screenshot({ path: 'shot-ref.png' });
 await page.click('#btnAlign'); await page.waitForTimeout(600); await page.click('#alOk'); await page.waitForTimeout(2500);
 console.log('après superposer : start', await page.evaluate(() => JSON.stringify(window.__mn.S.start)), '| express', await page.textContent('#exStep'));
+for (const t of ['zone', 'calage', 'balises', 'plan', 'course', 'troncon']) {
+  await page.click(`[data-tab=${t}]`); await page.waitForTimeout(600);
+  await page.evaluate(() => { document.querySelectorAll('details.more').forEach((d) => { d.open = false; }); document.querySelectorAll('.panel').forEach((p) => { p.scrollTop = 0; }); document.querySelector('#toast').classList.remove('show'); });
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: `ui-${t}.png` });
+}
 console.log('fixed', await page.evaluate(() => localStorage.getItem('megalonav_fixed')));
 await page.click('[data-tab=course]'); await page.waitForTimeout(300);
-await page.uncheck('#chkSim'); await page.waitForTimeout(200);
+await page.click('#tab-course details.more summary'); await page.uncheck('#chkSim'); await page.waitForTimeout(200);
 console.log('sim off', await page.textContent('#gpsInfo'));
 console.log('errors:', errors);
 await browser.close();

@@ -9,47 +9,53 @@
   <link rel="icon" href="icons/icon-192.png">
   <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
   <link rel="stylesheet" href="css/app.css">
+  <link rel="stylesheet" href="css/ui.css">
 </head>
 <body>
   <header>
-    <span class="brand">Megalo-Nav <small id="appVer" class="ver"></small></span>
-    <span id="chrono" class="chrono">3:00:00</span>
-    <span id="gpsInfo" class="gps">GPS —</span>
-    <button id="btnNight" class="nightBtn" title="Mode nuit rouge">🌙</button>
+    <span class="brand"><span class="logo" aria-hidden="true"><svg viewBox="0 0 32 32"><circle cx="16" cy="16" r="13" fill="none" stroke="currentColor" stroke-width="3"/><path d="M16 6 L21 19 L16 16 L11 19 Z" fill="currentColor"/></svg></span><span class="bname">Megalo-Nav</span> <small id="appVer" class="ver"></small></span>
+    <span id="chrono" class="chrono pill">3:00:00</span>
+    <span id="gpsInfo" class="gps pill">GPS —</span>
+    <button id="btnNight" class="nightBtn" title="Mode nuit rouge" aria-label="Mode nuit rouge">🌙</button>
   </header>
 
   <main>
     <!-- 1. ZONE -->
     <section id="tab-zone" class="tab">
       <div class="slot geo"></div>
-      <div class="panel">
-        <p class="hint">À faire chez toi, avec du wifi, avant samedi : un seul bouton prépare toute la zone (6 × 6 km autour de Cheillé et La Chapelle-Saint-Blaise) pour qu’elle marche sans réseau.</p>
-        <div class="row">
+      <div class="panel sheet">
+        <div class="grab"></div>
+        <div class="card hero">
+          <div class="cardTitle">Préparer la course</div>
+          <p class="hint">Chez toi, en wifi, avant samedi. Un seul bouton télécharge la zone (6 × 6 km autour de Cheillé) et le fond de carte pour tout faire sans réseau.</p>
           <button id="btnZonePreset" class="primary big">⬇ Préparer la zone Mégal’O Night</button>
         </div>
-        <div id="readyInfo" class="ready"></div>
-        <div class="row">
-          <label class="chk"><input type="checkbox" class="chkWatch"> ⌚ Alertes sur la montre</label>
-          <button class="btnWatchTest">Tester la montre</button>
+        <div class="card">
+          <div class="cardHead"><span class="cardTitle">Prêt pour samedi ?</span><button id="btnReady" class="ghost">Vérifier</button></div>
+          <div id="readyInfo" class="ready"></div>
         </div>
-        <div class="row">
-          <button id="btnReady">✔ Vérifier « Prêt pour samedi »</button>
+        <div class="card">
+          <div class="cardTitle">Montre</div>
+          <div class="row">
+            <label class="chk"><input type="checkbox" class="chkWatch"> ⌚ Alertes sur la montre</label>
+            <button class="btnWatchTest ghost">Tester</button>
+          </div>
         </div>
         <details class="more">
-          <summary>Autre zone (réglage manuel)</summary>
-          <p class="hint">Cadre la zone sur la carte (7 × 7 km max), puis télécharge.</p>
-        <div class="row">
-          <button id="btnZone" class="primary">Télécharger la zone visible</button>
-          <button id="btnTiles">Fonds hors ligne</button>
-        </div>
-        <div class="row">
-          <label class="chk"><input type="checkbox" id="chkGrid"> Voir la grille de terrain</label>
-        </div>
-        <div class="row">
-          <button id="btnUpdate">⟳ Forcer la mise à jour de l’appli</button>
-        </div>
+          <summary>Avancé</summary>
+          <p class="hint">Autre zone : cadre-la sur la carte (7 × 7 km max), puis télécharge.</p>
+          <div class="row">
+            <button id="btnZone">Télécharger la zone visible</button>
+            <button id="btnTiles">Fond hors ligne</button>
+          </div>
+          <div class="row">
+            <label class="chk"><input type="checkbox" id="chkGrid"> Voir la grille de terrain</label>
+          </div>
+          <div class="row">
+            <button id="btnUpdate">⟳ Forcer la mise à jour</button>
+          </div>
+          <div id="zoneInfo" class="info"></div>
         </details>
-        <div id="zoneInfo" class="info"></div>
       </div>
     </section>
 
@@ -57,16 +63,17 @@
     <section id="tab-calage" class="tab">
       <div class="slot photo half"><div class="crosshair"></div></div>
       <div class="slot geo half"><div class="crosshair"></div></div>
-      <div class="panel compact">
-        <div class="row" id="alignBar" style="display:none">
+      <div class="panel compact sheet">
+        <div class="grab"></div>
+        <div class="row tools" id="alignBar" style="display:none">
           <button id="alRotL">↺ 90°</button>
           <button id="alRotR">↻ 90°</button>
           <button id="alFineL">↺ 2°</button>
           <button id="alFineR">↻ 2°</button>
           <button id="alOk" class="primary">✓ Valider</button>
         </div>
-        <div class="row" id="alignNav" style="display:none">
-          <span class="small">Fond :</span>
+        <div class="row tools" id="alignNav" style="display:none">
+          <span class="lbl">Fond</span>
           <button id="anOut">－</button>
           <button id="anIn">＋</button>
           <button id="anL">←</button>
@@ -74,64 +81,75 @@
           <button id="anD">↓</button>
           <button id="anR">→</button>
         </div>
-        <div class="row sheetBar"><select class="selSheet" aria-label="Carte"></select><button class="btnSheetAdd">＋ Carte</button><button class="btnSheetDel">🗑 Supprimer</button></div>
+        <div class="row sheetBar"><select class="selSheet" aria-label="Carte"></select><button class="btnSheetAdd ghost">＋ Carte</button><button class="btnSheetDel ghost">🗑</button></div>
+        <div class="stepTitle"><span class="num">1</span> Photo de la carte</div>
         <div class="row">
-          <label class="chk big"><input type="checkbox" id="chkAxes"> 🔵 Routes et chemins en bleu</label>
-          <label class="chk big"><input type="checkbox" id="chkFold" checked> Corriger les plis (5 points et +)</label>
-        </div>
-        <div class="row" id="sameRow">
-          <label class="chk big"><input type="checkbox" id="chkSame" checked> Même terrain que la carte de référence</label>
-        </div>
-        <div class="row" id="calBar">
           <label class="file primary">📷 Photo<input type="file" id="filePhoto" accept="image/*" capture="environment"></label>
           <label class="file">🖼 Galerie<input type="file" id="fileGallery" accept="image/*"></label>
-          <button id="btnAlign" class="primary">🖐 Superposer</button>
-          <button id="btnAim">🎯 Viser</button>
-          <button id="btnKnownStart" class="hidden">▲ Départ connu</button>
-          <button id="btnKnownFinish" class="hidden">◉ Arrivée connue</button>
-          <button id="btnHere">📡 Je suis ici</button>
-          <button id="btnFit">✨ Ajuster</button>
-          <button id="btnCalUndo">↶</button>
-          <button id="btnCalClear">🗑</button>
         </div>
-        <div class="row">
-          <button id="btnKeepRef">📌 Garder cette carte calée comme référence</button>
-        </div>
-        <div class="row small">
-          <label class="chk">Transparence<input type="range" id="rngOpacityCal" min="0" max="1" step="0.05"></label>
-          <label class="chk"><input type="checkbox" id="chkSync" checked> Carte suit la photo</label>
+        <div class="stepTitle"><span class="num">2</span> Caler sur le terrain</div>
+        <div class="row tiles" id="calBar">
+          <button id="btnAlign" class="primary"><b>🖐</b>Superposer</button>
+          <button id="btnAim"><b>🎯</b>Viser</button>
+          <button id="btnHere"><b>📡</b>Je suis ici</button>
+          <button id="btnKnownStart" class="hidden"><b>▲</b>Départ connu</button>
+          <button id="btnKnownFinish" class="hidden"><b>◉</b>Arrivée connue</button>
+          <button id="btnFit"><b>✨</b>Ajuster</button>
+          <button id="btnCalUndo"><b>↶</b>Annuler</button>
+          <button id="btnCalClear"><b>🗑</b>Effacer</button>
         </div>
         <div id="calInfo" class="info"></div>
+        <div class="stepTitle"><span class="num">3</span> Vérifier</div>
+        <div class="row">
+          <label class="chk"><input type="checkbox" id="chkAxes"> Routes et chemins en bleu</label>
+        </div>
+        <div class="row slider">
+          <span class="lbl">Transparence</span><input type="range" id="rngOpacityCal" min="0" max="1" step="0.05">
+        </div>
+        <details class="more">
+          <summary>Options du calage</summary>
+          <div class="row"><label class="chk"><input type="checkbox" id="chkSync" checked> La carte suit la photo</label></div>
+          <div class="row"><label class="chk"><input type="checkbox" id="chkFold" checked> Corriger les plis (dès 5 points)</label></div>
+          <div class="row" id="sameRow"><label class="chk"><input type="checkbox" id="chkSame" checked> Même terrain que la carte de référence</label></div>
+          <div class="row"><button id="btnKeepRef">📌 Garder cette carte comme référence</button></div>
+        </details>
       </div>
     </section>
 
     <!-- 3. BALISES -->
     <section id="tab-balises" class="tab">
       <div class="slot photo"></div>
-      <div class="panel compact">
+      <div class="panel compact sheet">
+        <div class="grab"></div>
         <div class="row sheetBar mini"><select class="selSheet" aria-label="Carte"></select></div>
-        <div class="row tools" id="ctlTools">
-          <button data-tool="start">▲ Départ</button>
-          <button data-tool="c1" class="sel">○ 1 pt</button>
-          <button data-tool="c5">◎ 5 pts</button>
-          <button data-tool="finish">◉ Arrivée</button>
-          <button data-tool="pan">✋</button>
+        <div class="row tiles" id="ctlTools">
+          <button data-tool="start"><b>▲</b>Départ</button>
+          <button data-tool="c1" class="sel"><b>○</b>1 pt</button>
+          <button data-tool="c5"><b>◎</b>5 pts</button>
+          <button data-tool="finish"><b>◉</b>Arrivée</button>
+          <button data-tool="pan"><b>✋</b>Déplacer</button>
         </div>
-        <div class="row tools" id="forbidTools">
-          <button id="btnDetect">🔍 Relire la carte</button>
-          <button id="btnKeepFixed">📌 Retenir départ/arrivée</button>
-          <button data-tool="fzone">⛔ Zone</button>
-          <button data-tool="froute">🚫 Route</button>
-          <button data-tool="fpass">)( Passage</button>
-          <button data-tool="fedit">✎ Interdits</button>
-        </div>
+        <div id="ctlInfo" class="info"></div>
         <div id="drawBar" class="edit hidden">
           <span id="drawInfo"></span>
           <button id="drawCancel">Annuler</button>
           <button id="drawDone" class="primary">Terminer</button>
         </div>
-        <div id="forbidInfo" class="info"></div>
-        <div id="ctlInfo" class="info"></div>
+        <details class="more" open>
+          <summary>Zones et routes interdites</summary>
+          <div id="forbidInfo" class="info"></div>
+          <div class="row tiles" id="forbidTools">
+            <button id="btnDetect"><b>🔍</b>Relire</button>
+            <button data-tool="fzone"><b>⛔</b>Zone</button>
+            <button data-tool="froute"><b>🚫</b>Route</button>
+            <button data-tool="fpass"><b>)(</b>Passage</button>
+            <button data-tool="fedit"><b>✎</b>Corriger</button>
+          </div>
+        </details>
+        <details class="more">
+          <summary>Départ et arrivée</summary>
+          <div class="row"><button id="btnKeepFixed">📌 Retenir départ et arrivée pour la prochaine fois</button></div>
+        </details>
         <div id="ctlEdit" class="keypad hidden">
           <div class="kp-head">
             <span>Balise n°</span>
@@ -156,7 +174,18 @@
     <!-- 4. PLAN -->
     <section id="tab-plan" class="tab">
       <div class="slot geo"></div>
-      <div class="panel">
+      <div class="panel sheet">
+        <div class="grab"></div>
+        <div class="row">
+          <button id="btnPlan" class="primary big">⚡ Calculer le circuit optimal</button>
+        </div>
+        <div class="row">
+          <button id="btnGpxPlan" class="ghost">📤 GPX du circuit</button>
+        </div>
+        <div id="planInfo" class="info card"></div>
+        <ol id="planList" class="plan"></ol>
+        <details class="more">
+          <summary>Réglages de course</summary>
         <div class="grid2">
           <label>Arrivée avant (heure)<input class="setFinishAt" type="time"></label>
           <label>Durée (min)<input id="setDuration" type="number" step="5"></label>
@@ -166,12 +195,7 @@
           <label>Pénalité hors chemin la nuit<input id="setNight" type="range" min="0.6" max="2.5" step="0.1"><span id="nightVal"></span></label>
           <label>Itinéraires du plan<select id="setPlanMode"><option value="mixte">Mixte</option><option value="chemins">Chemins</option></select></label>
         </div>
-        <div class="row">
-          <button id="btnPlan" class="primary">Calculer le circuit optimal</button>
-          <button id="btnGpxPlan">GPX circuit</button>
-        </div>
-        <div id="planInfo" class="info"></div>
-        <ol id="planList" class="plan"></ol>
+        </details>
       </div>
     </section>
 
@@ -187,7 +211,8 @@
         <div id="hudHome" class="home"></div>
       </div>
       <button id="btnLock" class="lockBtn locked" title="Verrouiller la carte">🔒</button>
-      <div class="panel compact">
+      <div class="panel compact sheet">
+        <div class="grab"></div>
         <div class="row seg" id="modeSeg">
           <button data-mode="direct">Direct</button>
           <button data-mode="mixte" class="sel">Mixte</button>
@@ -233,7 +258,8 @@
     <section id="tab-troncon" class="tab">
       <div class="slot geo full"></div>
       <div class="hud"><div id="segInfo" class="target">Choisis la balise à rejoindre</div></div>
-      <div class="panel compact">
+      <div class="panel compact sheet">
+        <div class="grab"></div>
         <div class="row seg" id="segMode">
           <button data-mode="direct">Direct</button>
           <button data-mode="mixte" class="sel">Mixte</button>
@@ -253,12 +279,12 @@
     <button id="exGo" class="exGo"></button>
   </div>
   <nav id="tabs">
-    <button data-tab="zone">1 Zone</button>
-    <button data-tab="calage">2 Calage</button>
-    <button data-tab="balises">3 Balises</button>
-    <button data-tab="plan">4 Plan</button>
-    <button data-tab="course">5 Course</button>
-    <button data-tab="troncon">6 Tronçon</button>
+    <button data-tab="zone"><svg viewBox="0 0 24 24"><path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2z M9 4v14 M15 6v14"/></svg><span>Zone</span></button>
+    <button data-tab="calage"><svg viewBox="0 0 24 24"><path d="M4 4h7v7H4z M13 13h7v7h-7z M11 7.5h4a2 2 0 0 1 2 2V13"/></svg><span>Calage</span></button>
+    <button data-tab="balises"><svg viewBox="0 0 24 24"><circle cx="12" cy="10" r="5"/><path d="M12 15v6"/></svg><span>Balises</span></button>
+    <button data-tab="plan"><svg viewBox="0 0 24 24"><circle cx="5" cy="18" r="2"/><circle cx="19" cy="6" r="2"/><path d="M7 18h6a3 3 0 0 0 0-6h-2a3 3 0 0 1 0-6h6"/></svg><span>Plan</span></button>
+    <button data-tab="course"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 5l3 8-3-2-3 2z"/></svg><span>Course</span></button>
+    <button data-tab="troncon"><svg viewBox="0 0 24 24"><circle cx="6" cy="18" r="2"/><path d="M8 18c6 0 4-12 10-12"/><path d="M15 4l3 2-2 3"/></svg><span>Tronçon</span></button>
   </nav>
 
   <div id="hidden" style="display:none">
