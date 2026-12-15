@@ -160,11 +160,16 @@
           <button data-mode="chemins">Chemins</button>
         </div>
         <div class="row">
-          <button id="btnGo" class="primary">Itinéraire</button>
-          <button id="btnPunch">✓ Pointée</button>
-          <button id="btnReplan">Ré-optimiser</button>
+          <button id="btnPrev" title="Balise précédente">◀</button>
+          <button id="btnPunch" class="primary">✓ Pointée</button>
+          <button id="btnNext" title="Balise suivante">▶</button>
           <button id="btnGpxLeg">GPX</button>
         </div>
+        <div class="row">
+          <button id="btnReplan" class="replan">🔄 Refaire le circuit depuis ici</button>
+          <button id="btnGo">Itinéraire</button>
+        </div>
+        <div id="replanInfo" class="hint"></div>
         <div class="row small">
           <label class="chk"><input type="checkbox" id="chkSim"> 🧪 Simulation</label>
           <button id="btnSimStep" class="hidden">▶ Avancer 100 m</button>

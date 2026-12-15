@@ -41,7 +41,7 @@ const S = Object.assign(
   loadState() || {}
 );
 S.settings = { ...DEFAULT_SETTINGS, ...S.settings };
-export const VERSION = 'v2.7';
+export const VERSION = 'v2.8';
 document.getElementById('appVer').textContent = VERSION;
 
 // ---------------------------------------------------------------- mise à jour de l'appli
@@ -303,6 +303,7 @@ let currentTab = null;
 function showTab(name) {
   if (currentTab === 'calage' && name !== 'calage' && sim) endAlign(true);
   currentTab = name;
+  document.body.dataset.tab = name;
   $$('.tab').forEach((t) => t.classList.toggle('active', t.id === 'tab-' + name));
   $$('#tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
   const sec = $('#tab-' + name);
@@ -1506,10 +1507,44 @@ function drawLeg() {
   L.polyline(currentLeg.pts, { color: '#00e5ff', weight: 6, opacity: 0.9, interactive: false }).addTo(legLayer);
 }
 
+function raceSeq() {
+  // ordre de navigation : circuit prévu puis les autres balises par numéro
+  const inPlan = S.plan && S.plan.order ? S.plan.order.filter((id) => S.controls.some((c) => c.id === id)) : [];
+  const rest = PC().filter((c) => !inPlan.includes(c.id)).sort((a, b) => a.num - b.num).map((c) => c.id);
+  return [...inPlan, ...rest];
+}
+function stepTarget(dir) {
+  const seq = raceSeq();
+  if (!seq.length) return toast('Pas encore de balises');
+  let i = seq.indexOf(S.race.target);
+  i = i < 0 ? (dir > 0 ? 0 : seq.length - 1) : (i + dir + seq.length) % seq.length;
+  S.race.target = seq[i];
+  currentLeg = null;
+  save();
+  refreshLayers();
+  const c = targetCtl();
+  toast(`Balise ${c.num}${S.race.visited.includes(c.id) ? ' (déjà pointée : touche ↩ pour la dé-pointer)' : ''}`);
+  $('#btnGo').click();
+}
+$('#btnPrev').addEventListener('click', () => stepTarget(-1));
+$('#btnNext').addEventListener('click', () => stepTarget(1));
+function updatePunchBtn() {
+  const t = targetCtl();
+  const done = t && S.race.visited.includes(t.id);
+  $('#btnPunch').textContent = done ? `↩ Dé-pointer ${t.num}` : '✓ Pointée';
+  $('#btnPunch').classList.toggle('undo', !!done);
+}
 $('#btnPunch').addEventListener('click', () => {
   const t = targetCtl();
-  if (!t) return;
-  if (!S.race.visited.includes(t.id)) S.race.visited.push(t.id);
+  if (!t) return toast('Touche d’abord une balise sur la carte');
+  if (S.race.visited.includes(t.id)) {
+    S.race.visited = S.race.visited.filter((id) => id !== t.id);
+    save();
+    refreshLayers();
+    toast(`Balise ${t.num} dé-pointée. Touche 🔄 pour refaire le circuit avec elle.`, 4000);
+    return;
+  }
+  S.race.visited.push(t.id);
   const next = S.plan ? S.plan.order.find((id) => !S.race.visited.includes(id)) : null;
   S.race.target = next || null;
   currentLeg = null;
@@ -1523,7 +1558,9 @@ $('#btnReplan').addEventListener('click', async () => {
   if (!checkReady()) return;
   const from = currentXY();
   try {
-    busy('Ré-optimisation depuis ta position…');
+    if (!from) return toast('Pas de position : active le GPS ou la simulation');
+    if (remainingMin() - margin() <= 0) return toast('Plus de temps avant l’heure d’arrivée : file à l’arrivée !', 4000);
+    busy('Nouveau circuit depuis ta position…');
     if (!S.plan || !S.plan.T) {
       const m = await computeMatrix();
       S.plan = { ...(S.plan || {}), nodes: m.nodes, T: m.T, order: [], legs: [] };
@@ -1545,7 +1582,12 @@ $('#btnReplan').addEventListener('click', async () => {
     currentLeg = null;
     save();
     refreshLayers();
-    toast(`Plan mis à jour : +${res.score} pts en ${fmtMin(res.time)} (reste ${fmtMin(budget)})`, 4000);
+    const eta = new Date(Date.now() + res.time * 60000);
+    const hh = `${String(eta.getHours()).padStart(2, '0')}:${String(eta.getMinutes()).padStart(2, '0')}`;
+    const done = S.race.visited.reduce((a, id) => a + (S.controls.find((c) => c.id === id)?.score || 0), 0);
+    $('#replanInfo').innerHTML = `Nouveau circuit : <b>${order.length} balises, +${res.score} pts</b> (total ${done + res.score}) · arrivée prévue <b>${hh}</b>${S.finishAt ? ' (limite ' + S.finishAt + ')' : ''} · ordre ${order.map((id) => S.controls.find((c) => c.id === id).num).join(' → ')} → arrivée`;
+    toast(`Circuit refait depuis ta position : +${res.score} pts, arrivée vers ${hh}`, 4000);
+    if (S.race.target) $('#btnGo').click();
   } catch (err) {
     toast('Erreur : ' + err.message, 5000);
   } finally {
@@ -1683,6 +1725,7 @@ if ('geolocation' in navigator) {
 
 // ---------------------------------------------------------------- infos / HUD / chrono
 function updateHud() {
+  updatePunchBtn();
   const t = targetCtl();
   if (!t || !H) { $('#hudTarget').textContent = S.plan ? 'Plus de balise prévue : direction arrivée' : 'Choisis une balise (touche-la sur la carte)'; $('#hudLeg').textContent = ''; return; }
   const from = currentXY();

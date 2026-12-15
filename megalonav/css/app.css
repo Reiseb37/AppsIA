@@ -110,3 +110,21 @@ button, .file { min-height: 42px; line-height: 1.15; touch-action: manipulation;
 input[type=time] { min-width: 110px; }
 nav button { min-height: 44px; }
 .hud .target:empty { display: none; }
+
+#btnReplan.replan { flex: 2; background: #f0883e; color: #111; font-weight: 700; border-color: #f0883e; }
+#btnPunch.undo { background: #6e7681; border-color: #6e7681; }
+#replanInfo:empty { display: none; }
+
+/* Onglet Course : utilisable sous la pluie, de nuit, avec des gants */
+#tab-course .panel button { min-height: 64px; font-size: 20px; font-weight: 700; border-radius: 12px; }
+#tab-course #modeSeg button { min-height: 52px; font-size: 18px; }
+#tab-course #btnPrev, #tab-course #btnNext { flex: 0 0 64px; font-size: 26px; }
+#tab-course #btnPunch { flex: 2; background: #2ea043; border-color: #2ea043; color: #fff; }
+#tab-course #btnPunch.undo { background: #6e7681; border-color: #6e7681; }
+#tab-course #btnGo, #tab-course #btnGpxLeg { flex: 0 1 auto; font-size: 16px; }
+#tab-course .row.small button { min-height: 52px; font-size: 17px; }
+#tab-course .chk input[type=checkbox] { width: 26px; height: 26px; }
+#tab-course .hud .target { font-size: 22px; font-weight: 800; }
+#tab-course .hud .leg { font-size: 17px; }
+#replanInfo { font-size: 15px; line-height: 1.35; }
+body[data-tab=course] #toast { top: calc(150px + env(safe-area-inset-top)); font-size: 17px; }

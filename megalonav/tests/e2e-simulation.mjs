@@ -83,7 +83,10 @@ await page.check('#chkSim');
 await page.waitForTimeout(300);
 const box = await page.locator('#tab-course .slot').boundingBox();
 console.log('box', JSON.stringify(box), await page.evaluate(([x,y]) => { const e = document.elementFromPoint(x,y); return e.tagName + '.' + e.className; }, [box.x + box.width * 0.3, box.y + box.height * 0.3]));
-await page.mouse.click(box.x + box.width * 0.3, box.y + box.height * 0.3);
+for (const [fx, fy] of [[0.3,0.3],[0.6,0.35],[0.4,0.6],[0.7,0.6],[0.2,0.5]]) {
+  const ok = await page.evaluate(([x,y]) => document.elementFromPoint(x,y).classList.contains('leaflet-container'), [box.x + box.width*fx, box.y + box.height*fy]);
+  if (ok) { await page.mouse.click(box.x + box.width*fx, box.y + box.height*fy); break; }
+}
 await page.waitForTimeout(300);
 console.log('sim gps', await page.evaluate(() => JSON.stringify(window.__mn.gps || null)), '| info', await page.textContent('#gpsInfo'));
 for (const mode of ['direct', 'chemins', 'mixte']) {
@@ -93,7 +96,7 @@ for (const mode of ['direct', 'chemins', 'mixte']) {
 }
 await page.screenshot({ path: 'shot-sim-1.png' });
 const h1 = await page.textContent('#hudTarget');
-console.log('leg', await page.evaluate(() => window.__mn.S.race.target)); for (let k = 0; k < 3; k++) { await page.click('#btnSimStep'); await idle(); }
+console.log('leg', await page.evaluate(() => window.__mn.S.race.target)); for (let k = 0; k < 3; k++) { await page.click('#btnSimStep'); await page.waitForTimeout(150); console.log('step toast', await page.textContent('#toast'), JSON.stringify(await page.evaluate(() => window.__mn.gps))); await idle(); }
 await page.waitForTimeout(300);
 console.log('après 3 avances :', h1, '→', await page.textContent('#hudTarget'));
 await page.screenshot({ path: 'shot-sim-2.png' });
@@ -101,8 +104,22 @@ const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#btnG
 await dl.saveAs('/tmp/e2e/leg.gpx');
 await page.click('#btnPunch'); await page.waitForTimeout(200); await idle(); await page.waitForTimeout(300);
 console.log('après pointée :', await page.textContent('#hudTarget'), '|', await page.textContent('#hudLeg'));
-await page.click('#btnReplan'); await idle(); await page.waitForTimeout(300);
-console.log('replan toast:', await page.textContent('#toast'));
+await page.click('#btnReplan'); await idle(); await page.waitForTimeout(800); await idle(); await page.waitForTimeout(300);
+console.log('replan:', await page.textContent('#replanInfo'), '| target', await page.textContent('#hudTarget'), '|', await page.textContent('#hudLeg'));
+await page.screenshot({ path: 'shot-replan.png' });
+await page.click('#btnPrev'); await page.waitForTimeout(200); await idle(); await page.waitForTimeout(300);
+console.log('prev:', await page.textContent('#hudTarget'), '| bouton', await page.textContent('#btnPunch'));
+const vA = await page.evaluate(() => window.__mn.S.race.visited.length); await page.click('#btnPunch'); await page.waitForTimeout(200);
+console.log('undo', vA, '→', await page.evaluate(() => window.__mn.S.race.visited.length), '|', await page.textContent('#btnPunch'));
+await page.screenshot({ path: 'shot-undo.png' });
+await page.click('#btnPrev'); await page.waitForTimeout(200); await idle(); await page.waitForTimeout(300);
+console.log('prev2:', await page.textContent('#hudTarget'), '| bouton', await page.textContent('#btnPunch'));
+const v0 = await page.evaluate(() => window.__mn.S.race.visited.length);
+if ((await page.textContent('#btnPunch')).includes('Dé-pointer')) { await page.click('#btnPunch'); await page.waitForTimeout(200); }
+console.log('visited', v0, '→', await page.evaluate(() => window.__mn.S.race.visited.length), '| bouton', await page.textContent('#btnPunch'));
+await page.screenshot({ path: 'shot-undo.png' });
+await page.click('#btnNext'); await page.waitForTimeout(200); await idle(); await page.waitForTimeout(300);
+console.log('next:', await page.textContent('#hudTarget'));
 await page.uncheck('#chkSim'); await page.waitForTimeout(200);
 console.log('sim off', await page.textContent('#gpsInfo'));
 console.log('errors:', errors);
