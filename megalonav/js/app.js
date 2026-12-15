@@ -41,7 +41,7 @@ const S = Object.assign(
   loadState() || {}
 );
 S.settings = { ...DEFAULT_SETTINGS, ...S.settings };
-export const VERSION = 'v4.1';
+export const VERSION = 'v4.2';
 document.getElementById('appVer').textContent = VERSION;
 
 // ---------------------------------------------------------------- mise à jour de l'appli
@@ -1648,9 +1648,9 @@ $('#btnPunch').addEventListener('click', () => {
   if (watchOn()) {
     const nc = next && S.controls.find((c) => c.id === next), from = currentXY();
     const info = nc && from ? `→ ${nc.num} (${nc.score} pt) · ${fmtM(distXY(from, cXY(nc)))} · Az ${Math.round(bearingXY(from, cXY(nc)))}°` : 'Direction arrivée';
-    alertAll(`${t.num} pointée ✓`, info, [150], 'punch');
-  }
-  toast(`${t.num} pointée ✓${next ? ' · suivante : ' + S.controls.find((c) => c.id === next).num : ' · direction arrivée'} (erreur ? touche ↩ Annuler)`, 4000);
+    alertAll(`${t.num} pointée ✓${autoPunching ? ' (auto)' : ''}`, info, autoPunching ? [300, 120, 300] : [150], 'punch');
+  } else if (autoPunching) navigator.vibrate && navigator.vibrate([300, 120, 300]);
+  toast(`${t.num} pointée ✓${autoPunching ? ' automatiquement' : ''}${next ? ' · suivante : ' + S.controls.find((c) => c.id === next).num : ' · direction arrivée'} (erreur ? touche ↩ Annuler)`, 4000);
 });
 
 $('#btnReplan').addEventListener('click', async () => {
@@ -2130,11 +2130,26 @@ async function setWatch(on) {
 }
 function showWatch() { $$('.chkWatch').forEach((c) => { c.checked = watchOn(); }); }
 $$('.chkWatch').forEach((c) => c.addEventListener('change', (e) => setWatch(e.target.checked)));
+$('#chkAutoPunch').checked = autoPunchOn();
+$('#chkAutoPunch').addEventListener('change', (e) => { localStorage.setItem('megalonav_autopunch', e.target.checked ? '1' : '0'); toast(e.target.checked ? 'Pointage auto : en repartant à plus de 60 m d’une balise approchée à 25 m' : 'Pointage auto désactivé'); });
 $$('.btnWatchTest').forEach((b) => b.addEventListener('click', () => { if (!watchOn()) return setWatch(true); alertAll('Megalo-Nav ⌚', 'Test de vibration sur la montre', [300, 150, 300], 'test'); }));
 showWatch();
 
 let nearNotified = null;
+// Pointage automatique : on a été à moins de 25 m de la balise visée, puis on s'en éloigne
+// de plus de 60 m (au moins 20 s plus tard) : la balise est pointée, la montre vibre et
+// donne le cap de la suivante. Annulable 8 s avec ↩, ou plus tard avec ↩ Dé-pointer.
+let nearSince = null; // { id, t }
+let autoPunching = false;
+function autoPunchOn() { return localStorage.getItem('megalonav_autopunch') !== '0'; }
 function checkNear(dist, t) {
+  if (dist < 25 && !S.race.visited.includes(t.id) && (!nearSince || nearSince.id !== t.id)) nearSince = { id: t.id, t: Date.now() };
+  if (nearSince && nearSince.id === t.id && dist > 60 && Date.now() - nearSince.t > 20000 && autoPunchOn() && !S.race.visited.includes(t.id) && !(lastPunch && Date.now() - lastPunch.t < UNDO_MS)) {
+    nearSince = null;
+    autoPunching = true;
+    try { $('#btnPunch').click(); } finally { autoPunching = false; }
+    return;
+  }
   const near = dist < 25 && !S.race.visited.includes(t.id);
   $('#btnPunch').classList.toggle('pulse', near && !(lastPunch && Date.now() - lastPunch.t < UNDO_MS));
   if (near && nearNotified !== t.id) {
@@ -2168,6 +2183,39 @@ function showHome() {
   }
   homeLevel = lvl;
 }
+
+// ---------------------------------------------------------------- MODE POCHE
+// Écran noir (presque rien à afficher sur un écran OLED), écran maintenu allumé : l'appli reste
+// au premier plan, donc le GPS, le pointage auto et les alertes montre continuent.
+// Les touches dans la poche sont ignorées ; appui long de 2 s pour revenir.
+let pocketOn = false, pocketTimer = null;
+function updatePocket() {
+  if (!pocketOn) return;
+  const t = targetCtl(), from = currentXY();
+  $('#pkTarget').textContent = t && from ? `→ ${t.num} · ${fmtM(distXY(from, cXY(t)))} · Az ${Math.round(bearingXY(from, cXY(t)))}°` : (S.plan ? '→ Arrivée' : '');
+  $('#pkHome').textContent = $('#hudHome').textContent;
+  $('#pkLast').textContent = S.race.visited.length ? `Pointées : ${S.race.visited.length} · dernière ${S.controls.find((c) => c.id === S.race.visited[S.race.visited.length - 1])?.num ?? ''}` : 'Aucune balise pointée';
+}
+function setPocket(on) {
+  pocketOn = on;
+  $('#pocket').classList.toggle('hidden', !on);
+  if (on) {
+    $('#chkWake').checked = true; requestWake();
+    if (!mapLocked) { mapLocked = true; showLock(); }
+    updatePocket();
+    toast('Mode poche : range le téléphone, la montre prend le relais', 3000);
+  }
+}
+$('#btnPocket').addEventListener('click', () => setPocket(true));
+const pk = $('#pocket');
+const pkStart = (e) => { e.preventDefault(); clearTimeout(pocketTimer); pk.classList.add('pressing'); pocketTimer = setTimeout(() => { pk.classList.remove('pressing'); navigator.vibrate && navigator.vibrate(80); setPocket(false); }, 2000); };
+const pkEnd = (e) => { e.preventDefault(); clearTimeout(pocketTimer); pk.classList.remove('pressing'); };
+pk.addEventListener('touchstart', pkStart, { passive: false });
+pk.addEventListener('touchend', pkEnd, { passive: false });
+pk.addEventListener('touchcancel', pkEnd, { passive: false });
+pk.addEventListener('mousedown', pkStart);
+pk.addEventListener('mouseup', pkEnd);
+pk.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); });
 
 // ---------------------------------------------------------------- SIMULATION
 let simOn = false;
@@ -2244,6 +2292,7 @@ if ('geolocation' in navigator) {
 // ---------------------------------------------------------------- infos / HUD / chrono
 function updateHud() {
   updatePunchBtn();
+  updatePocket();
   const t = targetCtl();
   if (!t || !H) {
     $('#hudTarget').textContent = S.plan ? 'Plus de balise prévue : direction arrivée' : 'Choisis une balise (◀ ▶ ou appui long sur la carte)';
@@ -2363,4 +2412,4 @@ document.addEventListener('visibilitychange', () => {
 })();
 
 // Exposé pour les tests automatiques
-window.__mn = { S, geo, photo, get forbidAuto() { return forbidAuto; }, get H() { return H; }, get gridInfo() { return gridInfo; }, get gps() { return gps; }, imgToGeo, call, CLASS_LABELS };
+window.__mn = { S, geo, photo, get forbidAuto() { return forbidAuto; }, get H() { return H; }, get gridInfo() { return gridInfo; }, get gps() { return gps; }, simAt: (a, b) => setSimPos(a, b, false), imgToGeo, call, CLASS_LABELS };

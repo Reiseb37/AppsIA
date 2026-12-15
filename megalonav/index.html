@@ -233,6 +233,9 @@
           <button id="btnReplan" class="replan">🔄 Refaire le circuit depuis ici</button>
           <button id="btnGpxRest" title="GPX du circuit restant jusqu’à l’arrivée">📤 GPX</button>
         </div>
+        <div class="row">
+          <button id="btnPocket" class="pocketBtn">🌑 Mode poche (écran noir, GPS actif)</button>
+        </div>
         <div id="replanInfo" class="hint"></div>
         <div class="card simCard">
           <div class="row">
@@ -246,6 +249,9 @@
           <div class="row">
             <button id="btnGo">Recalculer l’itinéraire</button>
             <button id="btnGpxLeg">GPX du tronçon</button>
+          </div>
+          <div class="row small">
+            <label class="chk"><input type="checkbox" id="chkAutoPunch" checked> Pointage automatique en repartant</label>
           </div>
           <div class="row small">
             <label class="chk"><input type="checkbox" class="chkWatch"> ⌚ Alertes sur la montre</label>
@@ -282,6 +288,12 @@
     </section>
   </main>
 
+  <div id="pocket" class="pocket hidden">
+    <div id="pkTarget" class="pkTarget"></div>
+    <div id="pkHome" class="pkHome"></div>
+    <div id="pkLast" class="pkLast"></div>
+    <div class="pkHint">Appui long 2 s n’importe où pour revenir</div>
+  </div>
   <div id="express" class="express hidden">
     <div id="exStep" class="exStep"></div>
     <button id="exGo" class="exGo"></button>

@@ -127,6 +127,22 @@ console.log('visited', v0, '→', await page.evaluate(() => window.__mn.S.race.v
 await page.screenshot({ path: 'shot-undo.png' });
 await page.click('#btnNext'); await page.waitForTimeout(200); await idle(); await page.waitForTimeout(300);
 console.log('next:', await page.textContent('#hudTarget'));
+await page.click('#btnPocket'); await page.waitForTimeout(300);
+await page.mouse.click(200, 300); await page.waitForTimeout(200);
+const pv1 = await page.isVisible('#pocket');
+await page.screenshot({ path: 'shot-poche.png' });
+await page.mouse.move(200, 400); await page.mouse.down(); await page.waitForTimeout(2300); await page.mouse.up(); await page.waitForTimeout(200);
+console.log('poche : reste après un toucher', pv1, '| texte', await page.textContent('#pkTarget'), '| quittée après appui long', !(await page.isVisible('#pocket')));
+// pointage automatique
+{
+  const tgt = await page.evaluate(() => { const S = window.__mn.S; const c = S.controls.find((x) => x.id === S.race.target); return c ? { num: c.num, geo: c.geo } : null; });
+  const v0 = await page.evaluate(() => window.__mn.S.race.visited.length);
+  await page.evaluate((g) => window.__mn.simAt(g[0] + 0.00005, g[1]), tgt.geo);
+  await page.waitForTimeout(21000);
+  await page.evaluate((g) => window.__mn.simAt(g[0] + 0.0009, g[1]), tgt.geo);
+  await page.waitForTimeout(500);
+  console.log('auto-pointage', tgt.num, ':', v0, '→', await page.evaluate(() => window.__mn.S.race.visited.length), '|', await page.textContent('#toast'));
+}
 await page.click('[data-tab=troncon]'); await page.waitForTimeout(300);
 await page.locator('#segGrid button').nth(2).click(); await page.waitForTimeout(300); await idle(); await page.waitForTimeout(300);
 console.log('seg', await page.textContent('#segInfo'));
