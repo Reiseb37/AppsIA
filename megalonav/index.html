@@ -15,6 +15,7 @@
     <span class="brand">Megalo-Nav <small id="appVer" class="ver"></small></span>
     <span id="chrono" class="chrono">3:00:00</span>
     <span id="gpsInfo" class="gps">GPS —</span>
+    <button id="btnNight" class="nightBtn" title="Mode nuit rouge">🌙</button>
   </header>
 
   <main>
@@ -22,7 +23,17 @@
     <section id="tab-zone" class="tab">
       <div class="slot geo"></div>
       <div class="panel">
-        <p class="hint">Avant la course, avec du réseau : cadre la zone de course sur la carte (≈ 6 × 5 km max), puis télécharge.</p>
+        <p class="hint">À faire chez toi, avec du wifi, avant samedi : un seul bouton prépare toute la zone (6 × 6 km autour de Cheillé et La Chapelle-Saint-Blaise) pour qu’elle marche sans réseau.</p>
+        <div class="row">
+          <button id="btnZonePreset" class="primary big">⬇ Préparer la zone Mégal’O Night</button>
+        </div>
+        <div id="readyInfo" class="ready"></div>
+        <div class="row">
+          <button id="btnReady">✔ Vérifier « Prêt pour samedi »</button>
+        </div>
+        <details class="more">
+          <summary>Autre zone (réglage manuel)</summary>
+          <p class="hint">Cadre la zone sur la carte (7 × 7 km max), puis télécharge.</p>
         <div class="row">
           <button id="btnZone" class="primary">Télécharger la zone visible</button>
           <button id="btnTiles">Fonds hors ligne</button>
@@ -33,6 +44,7 @@
         <div class="row">
           <button id="btnUpdate">⟳ Forcer la mise à jour de l’appli</button>
         </div>
+        </details>
         <div id="zoneInfo" class="info"></div>
       </div>
     </section>
@@ -59,15 +71,23 @@
           <button id="anR">→</button>
         </div>
         <div class="row sheetBar"><select class="selSheet" aria-label="Carte"></select><button class="btnSheetAdd">＋ Carte</button><button class="btnSheetDel">🗑 Supprimer</button></div>
+        <div class="row" id="sameRow">
+          <label class="chk big"><input type="checkbox" id="chkSame" checked> Même terrain que la carte de référence</label>
+        </div>
         <div class="row" id="calBar">
           <label class="file primary">📷 Photo<input type="file" id="filePhoto" accept="image/*" capture="environment"></label>
           <label class="file">🖼 Galerie<input type="file" id="fileGallery" accept="image/*"></label>
           <button id="btnAlign" class="primary">🖐 Superposer</button>
           <button id="btnAim">🎯 Viser</button>
+          <button id="btnKnownStart" class="hidden">▲ Départ connu</button>
+          <button id="btnKnownFinish" class="hidden">◉ Arrivée connue</button>
           <button id="btnHere">📡 Je suis ici</button>
           <button id="btnFit">✨ Ajuster</button>
           <button id="btnCalUndo">↶</button>
           <button id="btnCalClear">🗑</button>
+        </div>
+        <div class="row">
+          <button id="btnKeepRef">📌 Garder cette carte calée comme référence</button>
         </div>
         <div class="row small">
           <label class="chk">Plan<input type="range" id="rngOpacityCal" min="0" max="1" step="0.05"></label>
@@ -91,6 +111,7 @@
         </div>
         <div class="row tools" id="forbidTools">
           <button id="btnDetect">🔍 Relire la carte</button>
+          <button id="btnKeepFixed">📌 Retenir départ/arrivée</button>
           <button data-tool="fzone">⛔ Zone</button>
           <button data-tool="froute">🚫 Route</button>
           <button data-tool="fpass">)( Passage</button>
@@ -150,9 +171,14 @@
     <section id="tab-course" class="tab">
       <div class="slot geo full"></div>
       <div class="hud">
-        <div id="hudTarget" class="target">Choisis une balise (touche-la sur la carte)</div>
+        <div class="hudTop">
+          <div id="hudArrow" class="arrow hidden"><svg viewBox="0 0 100 100"><path d="M50 6 L80 88 L50 70 L20 88 Z"/></svg></div>
+          <div id="hudTarget" class="target">Choisis une balise (touche-la sur la carte)</div>
+        </div>
         <div id="hudLeg" class="leg"></div>
+        <div id="hudHome" class="home"></div>
       </div>
+      <button id="btnLock" class="lockBtn locked" title="Verrouiller la carte">🔒</button>
       <div class="panel compact">
         <div class="row seg" id="modeSeg">
           <button data-mode="direct">Direct</button>
@@ -163,28 +189,39 @@
           <button id="btnPrev" title="Balise précédente">◀</button>
           <button id="btnPunch" class="primary">✓ Pointée</button>
           <button id="btnNext" title="Balise suivante">▶</button>
-          <button id="btnGpxLeg">GPX</button>
         </div>
         <div class="row">
           <button id="btnReplan" class="replan">🔄 Refaire le circuit depuis ici</button>
-          <button id="btnGo">Itinéraire</button>
         </div>
         <div id="replanInfo" class="hint"></div>
-        <div class="row small">
-          <label class="chk"><input type="checkbox" id="chkSim"> 🧪 Simulation</label>
-          <button id="btnSimStep" class="hidden">▶ Avancer 100 m</button>
-          <span id="simInfo" class="hint"></span>
-        </div>
-        <div class="row small">
-          <label class="chk">Arrivée avant <input class="setFinishAt" type="time"></label>
-          <label class="chk"><input type="checkbox" id="chkFollow" checked> Suivre</label>
-          <label class="chk"><input type="checkbox" id="chkWake"> Écran allumé</label>
-          <label class="chk">Plan<input type="range" id="rngOpacity" min="0" max="1" step="0.05"></label>
-        </div>
+        <details class="more">
+          <summary>Plus d’options</summary>
+          <div class="row">
+            <button id="btnGo">Recalculer l’itinéraire</button>
+            <button id="btnGpxLeg">GPX du tronçon</button>
+          </div>
+          <div class="row small">
+            <label class="chk"><input type="checkbox" id="chkSim"> 🧪 Simulation</label>
+            <button id="btnSimStep" class="hidden">▶ Avancer 100 m</button>
+          </div>
+          <div id="simInfo" class="hint"></div>
+          <div class="row small">
+            <label class="chk">Arrivée avant <input class="setFinishAt" type="time"></label>
+            <label class="chk"><input type="checkbox" id="chkFollow" checked> Suivre</label>
+            <label class="chk"><input type="checkbox" id="chkWake" checked> Écran allumé</label>
+          </div>
+          <div class="row small">
+            <label class="chk">Transparence du plan <input type="range" id="rngOpacity" min="0" max="1" step="0.05"></label>
+          </div>
+        </details>
       </div>
     </section>
   </main>
 
+  <div id="express" class="express hidden">
+    <div id="exStep" class="exStep"></div>
+    <button id="exGo" class="exGo"></button>
+  </div>
   <nav id="tabs">
     <button data-tab="zone">1 Zone</button>
     <button data-tab="calage">2 Calage</button>

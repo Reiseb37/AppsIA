@@ -1,5 +1,5 @@
 // Service worker : appli hors ligne + cache des tuiles de carte.
-const SHELL = 'shell-v21';
+const SHELL = 'shell-v22';
 const TILES = 'tiles-v1';
 const FILES = [
   './', 'index.html', 'css/app.css', 'manifest.webmanifest',
@@ -12,7 +12,7 @@ const FILES = [
 ];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(SHELL).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(SHELL).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', (e) => {
   e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== SHELL && k !== TILES).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
@@ -34,10 +34,15 @@ self.addEventListener('fetch', (e) => {
     return;
   }
   if (url.origin === self.location.origin) {
-    // appli : réseau d'abord (mises à jour), cache si hors ligne
-    e.respondWith(fetch(e.request, { cache: 'no-store' }).then((r) => {
-      if (r.ok) { const cl = r.clone(); caches.open(SHELL).then((c) => c.put(e.request, cl)); }
-      return r;
-    }).catch(() => caches.match(e.request, { ignoreSearch: true })));
+    // version.json : toujours le réseau (détection de mise à jour), sinon rien
+    if (url.pathname.endsWith('version.json')) { e.respondWith(fetch(e.request, { cache: 'no-store' }).catch(() => new Response('{}', { headers: { 'content-type': 'application/json' } }))); return; }
+    // appli : la copie locale tout de suite (démarrage instantané même avec un réseau faible),
+    // le réseau en arrière-plan pour la prochaine ouverture ; réseau seulement si rien en cache (délai max 4 s)
+    e.respondWith(caches.open(SHELL).then(async (c) => {
+      const hit = await c.match(e.request, { ignoreSearch: true });
+      const net = fetch(e.request, { cache: 'no-store' }).then((r) => { if (r.ok) c.put(e.request, r.clone()); return r; });
+      if (hit) { e.waitUntil(net.catch(() => {})); return hit; }
+      return Promise.race([net, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 4000))]);
+    }));
   }
 });

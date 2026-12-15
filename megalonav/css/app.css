@@ -128,3 +128,50 @@ nav button { min-height: 44px; }
 #tab-course .hud .leg { font-size: 17px; }
 #replanInfo { font-size: 15px; line-height: 1.35; }
 body[data-tab=course] #toast { top: calc(150px + env(safe-area-inset-top)); font-size: 17px; }
+
+/* ===== v2.9 : tout l'écran utilisable avec des gants ===== */
+button, .file { min-height: 54px; font-size: 17px; border-radius: 12px; }
+#tab-calage .row button, #tab-calage .row .file { padding: 10px 6px; font-size: 17px; min-height: 58px; }
+#tab-calage #calBar > *, #tab-calage #alignBar > *, #tab-calage #alignNav > * { flex: 1 1 30%; }
+#ctlTools button { min-height: 60px; font-size: 18px; font-weight: 700; }
+#forbidTools button { font-size: 15px; padding: 10px 6px; min-height: 50px; }
+.kp-grid button { min-height: 66px; font-size: 32px; }
+.kp-foot button, .kp-score { min-height: 60px; font-size: 19px; }
+nav button { min-height: 56px; font-size: 15px; font-weight: 600; }
+.chk input[type=checkbox] { width: 24px; height: 24px; }
+input, select { min-height: 48px; font-size: 18px; }
+input[type=range] { min-height: 32px; }
+.hint { font-size: 14px; }
+button.big { min-height: 66px; font-size: 19px; font-weight: 800; }
+details.more { margin-top: 6px; border-top: 1px solid var(--line); padding-top: 4px; }
+details.more summary { font-size: 16px; color: var(--mute); padding: 12px 4px; cursor: pointer; }
+
+/* départ express */
+.express { display: flex; gap: 8px; align-items: center; background: #1d2432; border-top: 2px solid var(--accent); padding: 6px 8px; }
+.exStep { flex: 1; font-size: 15px; line-height: 1.25; }
+.exGo { flex: 0 0 auto; max-width: 52%; min-height: 56px; background: var(--accent); color: #111; font-weight: 800; border-color: var(--accent); }
+
+/* course */
+.lockBtn { position: absolute; right: 8px; top: 64px; z-index: 950; width: 60px; height: 60px; min-height: 60px; flex: none; padding: 0; font-size: 28px; border-radius: 50%; background: rgba(13,17,23,.85); }
+.lockBtn.locked { border: 2px solid var(--ok); }
+.hud { right: 76px; }
+.hudTop { display: flex; gap: 6px; align-items: stretch; }
+.hudTop .target { flex: 1; }
+.arrow { flex: 0 0 64px; background: rgba(13,17,23,.88); border-radius: 10px; display: flex; align-items: center; justify-content: center; }
+.arrow svg { width: 52px; height: 52px; fill: var(--accent); transition: transform .3s; }
+.home { margin-top: 4px; background: rgba(13,17,23,.88); border-radius: 10px; padding: 6px 10px; font-size: 17px; font-weight: 700; }
+.home:empty { display: none; }
+.home.warn { background: #9a6700; color: #fff; }
+.home.alert { background: var(--bad); color: #fff; font-size: 20px; animation: blink 1s infinite; }
+@keyframes blink { 50% { opacity: .55; } }
+#tab-course #btnPunch.pulse { animation: pulse 0.9s infinite; }
+@keyframes pulse { 50% { box-shadow: 0 0 0 8px rgba(46,160,67,.6); } }
+.gps.lost { color: #fff; background: var(--bad); border-radius: 6px; padding: 2px 6px; }
+.nightBtn { flex: none; min-height: 40px; width: 44px; padding: 0; font-size: 20px; background: none; border: 0; }
+.ready div { font-size: 16px; padding: 4px 2px; }
+.ready .ok { color: var(--ok); }
+.ready .ko { color: #ffa198; }
+
+/* mode nuit rouge : préserve la vision de nuit */
+html.night { filter: grayscale(1) sepia(1) saturate(7) hue-rotate(-45deg) brightness(.6) contrast(1.15); }
+html.night body { background: #000; }

@@ -21,7 +21,7 @@ const S = Object.assign(
     bbox: null, // {s,w,n,e}
     settings: { ...DEFAULT_SETTINGS },
     duration: 180,
-    margin: 5,
+    margin: 10,
     planMode: 'mixte',
     photo: null, // {w,h}
     cal: [], // [{img:[x,y], geo:[lat,lon]}]
@@ -41,7 +41,7 @@ const S = Object.assign(
   loadState() || {}
 );
 S.settings = { ...DEFAULT_SETTINGS, ...S.settings };
-export const VERSION = 'v2.8';
+export const VERSION = 'v2.9';
 document.getElementById('appVer').textContent = VERSION;
 
 // ---------------------------------------------------------------- mise à jour de l'appli
@@ -56,7 +56,12 @@ async function forceUpdate() {
       const sw = await (await fetch('sw.js?t=' + t, { cache: 'no-store' })).text();
       const m = sw.match(/const FILES = \[([\s\S]*?)\];/);
       if (m) files = files.concat([...m[1].matchAll(/'([^']+)'/g)].map((x) => x[1]));
-    } catch { /* hors ligne */ }
+    } catch {
+      // hors ligne : surtout ne rien effacer, l'appli doit continuer à marcher
+      if (el) el.classList.add('hidden');
+      toast('Pas de réseau : mise à jour impossible, l’appli reste comme elle est', 4000);
+      return;
+    }
     if ('serviceWorker' in navigator) for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister();
     if (window.caches) for (const k of await caches.keys()) if (k.startsWith('shell')) await caches.delete(k);
     await Promise.all(files.map((f) => fetch(f, { cache: 'reload' }).catch(() => null)));
@@ -79,7 +84,7 @@ document.getElementById('btnUpdate').addEventListener('click', forceUpdate);
 })();
 let H = null, Hinv = null, proj = null, gridInfo = null, photoURL = null;
 let pendingCal = null, currentLeg = null, gps = null;
-const save = () => { syncGeo(); saveState(S); };
+const save = () => { try { S.race.leg = typeof currentLeg !== 'undefined' ? currentLeg : null; } catch { /* démarrage */ } syncGeo(); saveState(S); };
 
 // ---------------------------------------------------------------- utilitaires UI
 function toast(msg, ms = 2500) {
@@ -125,7 +130,7 @@ function call(type, payload, onProgress) {
 const IGN = (layer, fmt) =>
   `https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=${layer}&STYLE=normal&TILEMATRIXSET=PM&FORMAT=${fmt}&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}`;
 const baseLayers = {
-  'IGN Plan': L.tileLayer(IGN('GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2', 'image/png'), { maxZoom: 19, maxNativeZoom: 19, attribution: '© IGN' }),
+  'IGN Plan': L.tileLayer(IGN('GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2', 'image/png'), { maxZoom: 19, maxNativeZoom: 17, attribution: '© IGN' }),
   'IGN Photo': L.tileLayer(IGN('ORTHOIMAGERY.ORTHOPHOTOS', 'image/jpeg'), { maxZoom: 19, maxNativeZoom: 19, attribution: '© IGN' }),
   OSM: L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }),
 };
@@ -151,7 +156,7 @@ const ProjectiveImage = L.Layer.extend({
     this._cv.style.position = 'absolute';
     this._cv.style.pointerEvents = 'none';
     this._cv.style.opacity = this.opacity;
-    map.getPane('overlayPane').appendChild(this._cv);
+    map.getPane(this.pane || 'overlayPane').appendChild(this._cv);
     map.on('moveend zoomend viewreset resize', this._update, this);
     if (!this._src) {
       // source réduite (≤ 2048 px) : assez pour l'écran, légère en mémoire
@@ -175,13 +180,14 @@ const ProjectiveImage = L.Layer.extend({
   setOpacity(o) { this.opacity = o; if (this._cv) this._cv.style.opacity = o; },
   _update() {
     const map = this._map;
-    if (!map || !H || !this._cv) return;
+    if (!map || !(this.toGeo ? this.ready() : H) || !this._cv) return;
     if (this._raf) return;
     this._raf = requestAnimationFrame(() => { this._raf = 0; this._draw(); });
   },
   _draw() {
     const map = this._map;
-    if (!map || !H || !this._src) return;
+    if (!map || !(this.toGeo ? this.ready() : H) || !this._src) return;
+    const toGeo = this.toGeo || imgToGeo;
     const size = map.getSize(), m = 0.25; // marge pour le glissement
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     const W = Math.round(size.x * (1 + 2 * m)), Hh = Math.round(size.y * (1 + 2 * m));
@@ -199,7 +205,7 @@ const ProjectiveImage = L.Layer.extend({
     const P = [];
     for (let r = 0; r <= N; r++) for (let c = 0; c <= N; c++) {
       const ip = [(c / N) * w, (r / N) * h];
-      const lp = map.latLngToLayerPoint(imgToGeo(ip));
+      const lp = map.latLngToLayerPoint(toGeo(ip));
       P.push([ip[0] * sk, ip[1] * sk, (lp.x - origin.x) * dpr, (lp.y - origin.y) * dpr]);
     }
     const tri = (a, b, c) => {
@@ -314,6 +320,10 @@ function showTab(name) {
   refreshLayers();
   localStorage.setItem('megalonav_tab', name);
   if (name === 'balises') autoDetect();
+  if (name === 'course') { requestWake(); updateHud(); }
+  if (name === 'zone') setTimeout(checkReady2, 500);
+  showRef();
+  updateExpress();
 }
 $$('#tabs button').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
 
@@ -484,6 +494,7 @@ const onPhotoFile = async (e) => {
     const hadData = S.cal.length || S.controls.some(onSheet);
     S.photo = { w, h };
     S.cal = []; S.plan = null;
+    S.race = { startTime: null, visited: [], target: null }; currentLeg = null;
     S.controls = S.controls.filter((c) => !onSheet(c));
     if (S.start && onSheet(S.start)) S.start = null;
     if (S.finish && onSheet(S.finish)) S.finish = null;
@@ -560,6 +571,16 @@ function afterCal() {
 photo.on('click', (e) => {
   if (!S.photo) return toast('Prends d’abord la photo du plan');
   if (currentTab === 'calage') {
+    if (knownCal) {
+      const img = llToImg(e.latlng), k = knownCal, g = getFixed()[k];
+      knownCal = null; showKnown();
+      if (!g) return;
+      ensureProj();
+      S[k] = { img, sheet: SH() };
+      addCalPair(img, L.latLng(g[0], g[1]));
+      toast(k === 'start' ? 'Départ calé ✓' : 'Arrivée calée ✓', 2500);
+      return;
+    }
     pendingCal = llToImg(e.latlng);
     refreshLayers();
     if (H) { const ll = imgToGeo(pendingCal); geo.setView(ll, Math.max(geo.getZoom(), 16), { animate: false }); }
@@ -977,14 +998,19 @@ function drawCtlGeo() {
     if (S.plan && !inPlan.has(c.id)) extra += ' skip';
     if (c.id === S.race.target && currentTab === 'course') extra += ' next';
     const m = L.marker(ll, { icon: ctlIcon(c, extra) }).addTo(ctlGeoLayer);
-    m.on('click', () => {
-      if (currentTab !== 'course') return;
+    const pick = () => {
       S.race.target = c.id;
       currentLeg = null;
       save();
       refreshLayers();
       $('#btnGo').click();
+    };
+    m.on('click', () => {
+      if (currentTab !== 'course') return;
+      if (mapLocked) return toast('Carte verrouillée 🔒 : utilise ◀ ▶, appuie longtemps sur une balise, ou touche 🔒 pour déverrouiller', 3500);
+      pick();
     });
+    m.on('contextmenu', () => { if (currentTab === 'course') { navigator.vibrate && navigator.vibrate(60); pick(); } });
   }
   if (cLL(S.start)) L.marker(cLL(S.start), { icon: startIcon, interactive: false }).addTo(ctlGeoLayer);
   if (cLL(S.finish)) L.marker(cLL(S.finish), { icon: finishIcon, interactive: false }).addTo(ctlGeoLayer);
@@ -1493,6 +1519,7 @@ $('#btnGo').addEventListener('click', async () => {
     busy('Calcul de l’itinéraire…');
     const r = await call('route', { mode: S.mode, from, to: cXY(t), settings: S.settings });
     currentLeg = { target: t.id, mode: S.mode, pts: r.pts.map(xyToLL), min: r.minutes, len: r.lengthM, blocked: r.blocked };
+    save();
     refreshLayers();
     if (r.blocked) toast('Attention : la ligne droite traverse un obstacle (eau, bâtiment…)', 4000);
   } catch (err) {
@@ -1528,13 +1555,34 @@ function stepTarget(dir) {
 }
 $('#btnPrev').addEventListener('click', () => stepTarget(-1));
 $('#btnNext').addEventListener('click', () => stepTarget(1));
+let lastPunch = null; // { id, t } : annulation possible pendant quelques secondes
+const UNDO_MS = 8000;
 function updatePunchBtn() {
+  const b = $('#btnPunch');
+  if (lastPunch && Date.now() - lastPunch.t < UNDO_MS) {
+    const c = S.controls.find((x) => x.id === lastPunch.id);
+    b.textContent = `↩ Annuler ${c ? c.num : ''}`;
+    b.classList.add('undo'); b.classList.remove('pulse');
+    return;
+  }
   const t = targetCtl();
   const done = t && S.race.visited.includes(t.id);
-  $('#btnPunch').textContent = done ? `↩ Dé-pointer ${t.num}` : '✓ Pointée';
-  $('#btnPunch').classList.toggle('undo', !!done);
+  b.textContent = done ? `↩ Dé-pointer ${t.num}` : '✓ Pointée';
+  b.classList.toggle('undo', !!done);
 }
 $('#btnPunch').addEventListener('click', () => {
+  if (lastPunch && Date.now() - lastPunch.t < UNDO_MS) {
+    const id = lastPunch.id;
+    lastPunch = null;
+    S.race.visited = S.race.visited.filter((x) => x !== id);
+    S.race.target = id;
+    currentLeg = null;
+    save();
+    refreshLayers();
+    $('#btnGo').click();
+    navigator.vibrate && navigator.vibrate([80, 60, 80]);
+    return toast('Pointage annulé', 2500);
+  }
   const t = targetCtl();
   if (!t) return toast('Touche d’abord une balise sur la carte');
   if (S.race.visited.includes(t.id)) {
@@ -1545,13 +1593,16 @@ $('#btnPunch').addEventListener('click', () => {
     return;
   }
   S.race.visited.push(t.id);
+  lastPunch = { id: t.id, t: Date.now() };
+  setTimeout(updatePunchBtn, UNDO_MS + 100);
+  navigator.vibrate && navigator.vibrate(250);
   const next = S.plan ? S.plan.order.find((id) => !S.race.visited.includes(id)) : null;
   S.race.target = next || null;
   currentLeg = null;
   save();
   refreshLayers();
   if (next) $('#btnGo').click();
-  toast(`${t.num} pointée ✓${next ? ' · suivante : ' + S.controls.find((c) => c.id === next).num : ' · direction arrivée'}`);
+  toast(`${t.num} pointée ✓${next ? ' · suivante : ' + S.controls.find((c) => c.id === next).num : ' · direction arrivée'} (erreur ? touche ↩ Annuler)`, 4000);
 });
 
 $('#btnReplan').addEventListener('click', async () => {
@@ -1640,17 +1691,259 @@ $('#rngOpacity').addEventListener('input', (e) => {
 });
 
 let wakeLock = null;
+async function requestWake() {
+  if (!$('#chkWake').checked || !('wakeLock' in navigator) || document.visibilityState !== 'visible') return;
+  try { if (!wakeLock || wakeLock.released) wakeLock = await navigator.wakeLock.request('screen'); } catch { /* refusé */ }
+}
+$('#chkWake').checked = localStorage.getItem('megalonav_wake') !== '0';
 $('#chkWake').addEventListener('change', async (e) => {
+  localStorage.setItem('megalonav_wake', e.target.checked ? '1' : '0');
+  if (e.target.checked) { await requestWake(); if (!wakeLock) toast('Écran allumé non disponible'); }
+  else { wakeLock && wakeLock.release(); wakeLock = null; }
+});
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && currentTab === 'course') requestWake(); });
+
+// ---------------------------------------------------------------- PRÉPARATION ZONE + PRÊT POUR SAMEDI
+const idleBusy = () => new Promise((res) => { const t = setInterval(() => { if ($('#busy').classList.contains('hidden')) { clearInterval(t); res(); } }, 300); });
+$('#btnZonePreset').addEventListener('click', async () => {
+  const [lat, lon] = DEFAULT_CENTER;
+  const dLat = 3 / 110.574, dLon = 3 / (111.32 * Math.cos((lat * Math.PI) / 180));
+  geo.fitBounds([[lat - dLat, lon - dLon], [lat + dLat, lon + dLon]], { animate: false });
+  await new Promise((r) => setTimeout(r, 300));
+  // la zone visible peut être un peu plus petite que 6 km sur un téléphone : on force le cadre
+  const origGet = geo.getBounds;
+  geo.getBounds = () => L.latLngBounds([lat - dLat, lon - dLon], [lat + dLat, lon + dLon]);
+  try { $('#btnZone').click(); await new Promise((r) => setTimeout(r, 300)); await idleBusy(); } finally { geo.getBounds = origGet; }
+  if (!gridInfo) return toast('La zone n’a pas pu être téléchargée : vérifie le réseau et recommence', 5000);
+  $('#btnTiles').click();
+  await new Promise((r) => setTimeout(r, 300));
+  await idleBusy();
+  checkReady2();
+});
+async function checkReady2() {
+  const rows = [];
+  const ok = (b, txt, fix) => rows.push(`<div class="${b ? 'ok' : 'ko'}">${b ? '✔' : '✖'} ${txt}${!b && fix ? ' : ' + fix : ''}</div>`);
+  ok(!!gridInfo, 'Zone de course téléchargée', 'touche ⬇ Préparer la zone');
+  ok(!!refMap, 'Carte de référence (même terrain) gardée', 'onglet Calage, carte 2024 calée, 📌 Garder comme référence');
+  ok(!!getFixed().start, 'Départ et arrivée connus', 'onglet Balises, 📌 Retenir départ/arrivée');
+  let nt = 0;
+  try { nt = (await (await caches.open('tiles-v1')).keys()).length; } catch { /* rien */ }
+  ok(nt >= 300, `Fond de carte hors ligne (${nt} tuiles)`, 'touche ⬇ Préparer la zone');
+  ok(!!(navigator.serviceWorker && navigator.serviceWorker.controller), 'Appli disponible sans réseau', 'ferme puis rouvre l’appli une fois');
+  ok(matchMedia('(display-mode: standalone)').matches, 'Appli installée sur l’écran d’accueil', 'menu ⋮ de Chrome, Ajouter à l’écran d’accueil');
+  ok(!!gps && Date.now() - lastFix < 60000, 'GPS reçu', 'autorise la position et sors dehors');
+  ok(heading != null, 'Boussole active (flèche de cap)', 'bouge le téléphone en forme de 8');
   try {
-    if (e.target.checked) wakeLock = await navigator.wakeLock.request('screen');
-    else { wakeLock && wakeLock.release(); wakeLock = null; }
-  } catch { toast('Écran allumé non disponible'); }
+    if (navigator.getBattery) { const b = await navigator.getBattery(); ok(b.level >= 0.9 || b.charging, `Batterie ${Math.round(b.level * 100)} %`, 'pars à 100 % avec une batterie externe'); }
+  } catch { /* rien */ }
+  $('#readyInfo').innerHTML = rows.join('');
+}
+$('#btnReady').addEventListener('click', checkReady2);
+
+// ---------------------------------------------------------------- CARTE DE RÉFÉRENCE (même terrain qu'une année passée)
+// La carte d'une course passée, déjà calée, s'affiche sous la nouvelle photo à la place du fond IGN :
+// mêmes chemins, mêmes symboles, la superposition se fait en quelques secondes.
+let refMap = null, refOverlay = null, refH = null;
+const sameTerrain = () => !!refMap && localStorage.getItem('megalonav_same') !== '0';
+function buildRef() {
+  refH = null;
+  if (!refMap || !proj) return;
+  try { refH = computeTransform(refMap.cal.map((c) => c.img), refMap.cal.map((c) => proj.toXY(c.geo[0], c.geo[1]))).H; } catch { refH = null; }
+}
+function makeRefOverlay() {
+  if (refOverlay && geo.hasLayer(refOverlay)) geo.removeLayer(refOverlay);
+  refOverlay = null;
+  if (!refMap) return;
+  ensureProj(); buildRef();
+  refOverlay = new ProjectiveImage();
+  if (!geo.getPane('refPane')) geo.createPane('refPane').style.zIndex = 350;
+  Object.assign(refOverlay, {
+    pane: 'refPane', url: URL.createObjectURL(refMap.blob), w: refMap.w, h: refMap.h, opacity: 1,
+    ready: () => !!refH,
+    toGeo: (p) => { const xy = applyH(refH, p); const [a, b] = proj.toLatLon(xy[0], xy[1]); return L.latLng(a, b); },
+  });
+}
+function showRef() {
+  if (refMap && proj) buildRef();
+  const want = sameTerrain() && currentTab === 'calage' && refOverlay;
+  if (want && !geo.hasLayer(refOverlay)) { refOverlay.addTo(geo); }
+  if (!want && refOverlay && geo.hasLayer(refOverlay)) geo.removeLayer(refOverlay);
+  $('#chkSame').checked = sameTerrain();
+  $('#sameRow').classList.toggle('hidden', !refMap);
+}
+async function keepRef() {
+  if (!S.photo || !H) return toast('Cale d’abord la photo : c’est la carte calée qui sert de référence');
+  const blob = await idbGet('photo');
+  refMap = { blob, w: S.photo.w, h: S.photo.h, cal: S.cal.map((c) => ({ img: c.img, geo: c.geo })), date: Date.now() };
+  await idbSet('refMap', refMap);
+  if (S.start && cLL(S.start)) keepFixed(true);
+  localStorage.setItem('megalonav_same', '1');
+  makeRefOverlay(); showRef();
+  toast('Carte gardée comme référence : samedi, elle s’affichera sous la nouvelle photo pour la caler vite', 5000);
+}
+$('#btnKeepRef').addEventListener('click', keepRef);
+$('#chkSame').addEventListener('change', (e) => {
+  localStorage.setItem('megalonav_same', e.target.checked ? '1' : '0');
+  showRef(); showKnown();
+  toast(e.target.checked ? 'Même terrain : la carte de référence sert de fond pour caler' : 'Nouveau terrain : on repart du fond IGN, sans départ ni arrivée connus', 4000);
 });
-document.addEventListener('visibilitychange', async () => {
-  if (document.visibilityState === 'visible' && $('#chkWake').checked) {
-    try { wakeLock = await navigator.wakeLock.request('screen'); } catch { /* ignoré */ }
+
+// ---------------------------------------------------------------- DÉPART / ARRIVÉE CONNUS (mêmes lieux chaque année)
+let knownCal = null;
+function getFixed() { if (localStorage.getItem('megalonav_same') === '0') return {}; try { return JSON.parse(localStorage.getItem('megalonav_fixed') || '{}'); } catch { return {}; } }
+function keepFixed(quiet) {
+  const st = cLL(S.start), fi = cLL(S.finish);
+  if (!st) { if (!quiet) toast('Pose d’abord le départ (et l’arrivée) sur la carte calée'); return; }
+  const f = { start: [st.lat, st.lng], finish: fi ? [fi.lat, fi.lng] : [st.lat, st.lng] };
+  localStorage.setItem('megalonav_fixed', JSON.stringify(f));
+  showKnown();
+  if (!quiet) toast('Départ et arrivée retenus : samedi, ils serviront de repères de calage', 4000);
+}
+function showKnown() {
+  const f = getFixed();
+  const far = f.start && f.finish && Math.hypot((f.start[0] - f.finish[0]) * 111000, (f.start[1] - f.finish[1]) * 76000) > 40;
+  $('#btnKnownStart').classList.toggle('hidden', !f.start);
+  $('#btnKnownFinish').classList.toggle('hidden', !far);
+  $('#btnKnownStart').classList.toggle('sel', knownCal === 'start');
+  $('#btnKnownFinish').classList.toggle('sel', knownCal === 'finish');
+}
+$('#btnKeepFixed').addEventListener('click', () => keepFixed(false));
+$('#btnKnownStart').addEventListener('click', () => { knownCal = knownCal === 'start' ? null : 'start'; showKnown(); if (knownCal) toast('Touche le triangle de départ sur la photo (en haut)', 4000); });
+$('#btnKnownFinish').addEventListener('click', () => { knownCal = knownCal === 'finish' ? null : 'finish'; showKnown(); if (knownCal) toast('Touche le double cercle d’arrivée sur la photo (en haut)', 4000); });
+showKnown();
+// départ/arrivée posés automatiquement dès que la photo est calée
+function autoPlaceFixed() {
+  const f = getFixed();
+  if (!H || !proj || !f.start) return false;
+  let did = false;
+  for (const k of ['start', 'finish']) {
+    if (S[k] || !f[k]) continue;
+    const img = applyH(Hinv, proj.toXY(f[k][0], f[k][1]));
+    if (!S.photo || img[0] < 0 || img[1] < 0 || img[0] > S.photo.w || img[1] > S.photo.h) continue;
+    S[k] = { img, sheet: SH() };
+    did = true;
   }
+  if (did) { save(); refreshLayers(); toast('Départ et arrivée placés automatiquement', 3000); }
+  return did;
+}
+
+// ---------------------------------------------------------------- DÉPART EXPRESS
+// Une seule consigne à la fois en bas de l'écran, avec un gros bouton pour l'étape suivante.
+function expressStep() {
+  if (!gridInfo) return { n: 0, txt: 'Avant la course : télécharge la zone (avec du réseau)', btn: 'Zone Mégal’O Night', go: () => { showTab('zone'); $('#btnZonePreset').click(); } };
+  if (!S.photo) return { n: 1, txt: 'Étape 1/5 : photographie la carte, bien à plat, sans flash', btn: '📷 Prendre la photo', go: () => { showTab('calage'); $('#filePhoto').click(); } };
+  if (!getFixed().start && S.start && cLL(S.start)) keepFixed(true);
+  if (H && !S.start) autoPlaceFixed();
+  if (!H) return { n: 2, txt: sameTerrain() ? 'Étape 2/5 : 🖐 Superposer, et pose la photo sur la carte de référence (en bas)' : getFixed().start ? 'Étape 2/5 : touche ▲ Départ connu puis le triangle sur la photo, puis 🖐 ou 🎯 pour finir' : 'Étape 2/5 : cale la photo (🖐 Superposer, ou 2 repères avec 🎯)', btn: '🖐 Superposer', go: () => { showTab('calage'); $('#btnAlign').click(); } };
+  if (!S.start) return { n: 3, txt: 'Étape 3/5 : touche le triangle de départ sur la photo', btn: '▲ Poser le départ', go: () => { showTab('balises'); $('#ctlTools [data-tool=start]').click(); } };
+  const n = PC().length;
+  if (!S.plan || !S.plan.order || (S.plan.order.length === 0 && n)) {
+    if (n < 3) return { n: 4, txt: `Étape 4/5 : touche chaque balise et tape son numéro (${n} posée${n > 1 ? 's' : ''})`, btn: '○ Poser les balises', go: () => { showTab('balises'); $('#ctlTools [data-tool=c1]').click(); } };
+    return { n: 5, txt: `Étape 5/5 : ${n} balises posées. Toutes saisies ?`, btn: '⚡ Calculer le circuit', go: () => { showTab('plan'); $('#btnPlan').click(); } };
+  }
+  return { n: 6, txt: `Circuit prêt : ${S.plan.order.length} balises, ${S.plan.score} pts`, btn: '▶ Partir en course', go: () => showTab('course') };
+}
+function updateExpress() {
+  const bar = $('#express');
+  if (!bar) return;
+  if (currentTab === 'course' || sim) { bar.classList.add('hidden'); return; }
+  const st = expressStep();
+  bar.classList.remove('hidden');
+  $('#exStep').textContent = st.txt;
+  $('#exGo').textContent = st.btn;
+  $('#exGo').onclick = st.go;
+}
+setInterval(updateExpress, 1500);
+
+// ---------------------------------------------------------------- VERROU, NUIT, BOUSSOLE
+let mapLocked = localStorage.getItem('megalonav_lock') !== '0';
+function showLock() {
+  $('#btnLock').textContent = mapLocked ? '🔒' : '🔓';
+  $('#btnLock').classList.toggle('locked', mapLocked);
+}
+showLock();
+$('#btnLock').addEventListener('click', () => {
+  mapLocked = !mapLocked;
+  localStorage.setItem('megalonav_lock', mapLocked ? '1' : '0');
+  showLock();
+  toast(mapLocked ? 'Carte verrouillée : les touches sur la carte ne changent plus la balise' : 'Carte déverrouillée : toucher une balise la choisit', 3000);
 });
+function setNight(on) {
+  document.documentElement.classList.toggle('night', on);
+  localStorage.setItem('megalonav_night', on ? '1' : '0');
+  document.querySelector('meta[name=theme-color]').setAttribute('content', on ? '#000000' : '#0d1117');
+}
+setNight(localStorage.getItem('megalonav_night') === '1');
+$('#btnNight').addEventListener('click', () => { const on = !document.documentElement.classList.contains('night'); setNight(on); toast(on ? 'Mode nuit rouge' : 'Mode normal'); });
+
+let heading = null, targetBearing = null;
+function drawArrow() {
+  const a = $('#hudArrow');
+  if (heading == null || targetBearing == null || currentTab !== 'course') { a.classList.add('hidden'); return; }
+  a.classList.remove('hidden');
+  a.querySelector('svg').style.transform = `rotate(${targetBearing - heading}deg)`;
+}
+function onOrient(e) {
+  let h = null;
+  if (typeof e.webkitCompassHeading === 'number') h = e.webkitCompassHeading;
+  else if (e.absolute && typeof e.alpha === 'number') h = 360 - e.alpha;
+  if (h == null) return;
+  const so = (screen.orientation && screen.orientation.angle) || 0;
+  heading = (h + so + 360) % 360;
+  drawArrow();
+}
+window.addEventListener('deviceorientationabsolute', onOrient);
+window.addEventListener('deviceorientation', (e) => { if (typeof e.webkitCompassHeading === 'number') onOrient(e); });
+
+// ---------------------------------------------------------------- ALERTES : GPS perdu, balise proche, retour
+let lastFix = Date.now(), gpsLostWarned = false;
+setInterval(() => {
+  if (currentTab !== 'course' || simOn) return;
+  const lost = Date.now() - lastFix > 30000;
+  $('#gpsInfo').classList.toggle('lost', lost);
+  if (lost && !gpsLostWarned) {
+    gpsLostWarned = true;
+    $('#gpsInfo').textContent = 'GPS perdu';
+    navigator.vibrate && navigator.vibrate([400, 200, 400]);
+    toast('GPS perdu depuis 30 s : garde l’écran allumé et l’appli ouverte', 5000);
+  }
+}, 5000);
+
+let nearNotified = null;
+function checkNear(dist, t) {
+  const near = dist < 25 && !S.race.visited.includes(t.id);
+  $('#btnPunch').classList.toggle('pulse', near && !(lastPunch && Date.now() - lastPunch.t < UNDO_MS));
+  if (near && nearNotified !== t.id) {
+    nearNotified = t.id;
+    navigator.vibrate && navigator.vibrate([200, 100, 200, 100, 200]);
+    toast(`Balise ${t.num} à ${Math.round(dist)} m : touche ✓ Pointée`, 4000);
+  }
+}
+
+let homeBusy = false, homeAt = 0, homeLevel = 0, homeMin = null;
+async function checkHome(force = false) {
+  if (!gps || !proj || !gridInfo || homeBusy || !finishNode() || !cXY(finishNode())) return;
+  if (!force && Date.now() - homeAt < 20000) { showHome(); return; }
+  homeBusy = true; homeAt = Date.now();
+  try {
+    const r = await call('route', { mode: 'mixte', from: currentXY(), to: cXY(finishNode()), settings: S.settings });
+    homeMin = r.minutes;
+  } catch { /* garde la dernière valeur */ } finally { homeBusy = false; }
+  showHome();
+}
+function showHome() {
+  const el = $('#hudHome');
+  if (homeMin == null) { el.textContent = ''; return; }
+  const slack = remainingMin() - margin() - homeMin;
+  const lvl = slack <= 5 ? 2 : slack <= 15 ? 1 : 0;
+  el.textContent = lvl === 2 ? `🏁 RENTRE MAINTENANT · arrivée à ${fmtMin(homeMin)}` : `🏁 Arrivée à ${fmtMin(homeMin)} · marge ${fmtMin(Math.max(0, slack))}`;
+  el.className = 'home' + (lvl === 2 ? ' alert' : lvl === 1 ? ' warn' : '');
+  if (lvl > homeLevel) {
+    navigator.vibrate && navigator.vibrate(lvl === 2 ? [800, 200, 800, 200, 800] : [400, 200, 400]);
+    toast(lvl === 2 ? 'Il est temps de rentrer à l’arrivée !' : 'Plus que 15 min de marge pour rentrer', 6000);
+  }
+  homeLevel = lvl;
+}
 
 // ---------------------------------------------------------------- SIMULATION
 let simOn = false;
@@ -1710,6 +2003,7 @@ if ('geolocation' in navigator) {
   navigator.geolocation.watchPosition(
     (p) => {
       if (simOn) return;
+      lastFix = Date.now(); gpsLostWarned = false; $('#gpsInfo').classList.remove('lost');
       gps = { lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy };
       gpsMarker.setLatLng([gps.lat, gps.lon]);
       gpsCircle.setLatLng([gps.lat, gps.lon]).setRadius(gps.acc);
@@ -1727,11 +2021,22 @@ if ('geolocation' in navigator) {
 function updateHud() {
   updatePunchBtn();
   const t = targetCtl();
-  if (!t || !H) { $('#hudTarget').textContent = S.plan ? 'Plus de balise prévue : direction arrivée' : 'Choisis une balise (touche-la sur la carte)'; $('#hudLeg').textContent = ''; return; }
+  if (!t || !H) {
+    $('#hudTarget').textContent = S.plan ? 'Plus de balise prévue : direction arrivée' : 'Choisis une balise (◀ ▶ ou appui long sur la carte)';
+    $('#hudLeg').textContent = '';
+    const f = H && finishNode() && cXY(finishNode()), from = currentXY();
+    targetBearing = f && from && S.plan ? bearingXY(from, f) : null;
+    drawArrow();
+    if (gps && f) checkHome();
+    return;
+  }
   const from = currentXY();
   const to = cXY(t);
   let txt = `→ ${t.num} (${t.score} pt${t.score > 1 ? 's' : ''})`;
   if (from) txt += ` · ${fmtM(distXY(from, to))} · Az ${Math.round(bearingXY(from, to))}°`;
+  targetBearing = from ? bearingXY(from, to) : null;
+  drawArrow();
+  if (gps && from) { checkNear(distXY(from, to), t); checkHome(); }
   $('#hudTarget').textContent = txt;
   $('#hudLeg').textContent = currentLeg && currentLeg.target === t.id ? `${currentLeg.mode} : ${fmtM(currentLeg.len)} · ~${fmtMin(currentLeg.min)}${currentLeg.blocked ? ' · ⚠ obstacle sur la ligne droite' : ''}` : '';
 }
@@ -1808,6 +2113,8 @@ document.addEventListener('visibilitychange', () => {
     if (blob && S.photo) await setPhotoBlob(blob, S.photo.w, S.photo.h);
   } catch (e) { console.warn(e); }
   recomputeH();
+  try { refMap = (await idbGet('refMap')) || null; makeRefOverlay(); showRef(); } catch { refMap = null; }
+  if (S.race.leg && S.race.leg.target === S.race.target) currentLeg = S.race.leg;
   try { forbidAuto = (await idbGet('forbidAuto')) || null; makeForbidOverlay(); } catch { forbidAuto = null; }
   showTab(localStorage.getItem('megalonav_tab') || 'zone');
   try {
@@ -1823,7 +2130,7 @@ document.addEventListener('visibilitychange', () => {
     const hadCtl = !!navigator.serviceWorker.controller;
     let reloaded = false;
     navigator.serviceWorker.addEventListener('controllerchange', () => {
-      if (!hadCtl || reloaded) return;
+      if (!hadCtl || reloaded || currentTab === 'course') return;
       reloaded = true;
       location.reload();
     });
