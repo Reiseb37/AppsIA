@@ -1,5 +1,5 @@
 // Service worker : appli hors ligne + cache des tuiles de carte.
-const SHELL = 'shell-v19';
+const SHELL = 'shell-v20';
 const TILES = 'tiles-v1';
 const FILES = [
   './', 'index.html', 'css/app.css', 'manifest.webmanifest',

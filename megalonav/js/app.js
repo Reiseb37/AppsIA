@@ -41,7 +41,7 @@ const S = Object.assign(
   loadState() || {}
 );
 S.settings = { ...DEFAULT_SETTINGS, ...S.settings };
-export const VERSION = 'v2.6';
+export const VERSION = 'v2.7';
 document.getElementById('appVer').textContent = VERSION;
 
 // ---------------------------------------------------------------- mise à jour de l'appli
@@ -572,6 +572,7 @@ photo.on('click', (e) => {
   }
 });
 geo.on('click', (e) => {
+  if (currentTab === 'course' && simOn) return setSimPos(e.latlng.lat, e.latlng.lng);
   if (currentTab !== 'calage' || sim) return;
   if (!pendingCal) return toast('Touche d’abord un repère sur la photo (en haut), ou utilise 🎯 Viser');
   addCalPair(pendingCal, e.latlng);
@@ -981,6 +982,7 @@ function drawCtlGeo() {
       currentLeg = null;
       save();
       refreshLayers();
+      $('#btnGo').click();
     });
   }
   if (cLL(S.start)) L.marker(cLL(S.start), { icon: startIcon, interactive: false }).addTo(ctlGeoLayer);
@@ -1422,7 +1424,8 @@ $$('#modeSeg button').forEach((b) => {
     S.mode = b.dataset.mode;
     $$('#modeSeg button').forEach((x) => x.classList.toggle('sel', x === b));
     save();
-    if (currentLeg) $('#btnGo').click();
+    if (targetCtl()) $('#btnGo').click();
+    else toast('Touche d’abord une balise sur la carte : l’itinéraire ' + S.mode + ' se calcule tout seul', 4000);
   });
 });
 
@@ -1512,6 +1515,7 @@ $('#btnPunch').addEventListener('click', () => {
   currentLeg = null;
   save();
   refreshLayers();
+  if (next) $('#btnGo').click();
   toast(`${t.num} pointée ✓${next ? ' · suivante : ' + S.controls.find((c) => c.id === next).num : ' · direction arrivée'}`);
 });
 
@@ -1606,10 +1610,64 @@ document.addEventListener('visibilitychange', async () => {
   }
 });
 
+// ---------------------------------------------------------------- SIMULATION
+let simOn = false;
+function showGps() {
+  gpsMarker.setLatLng([gps.lat, gps.lon]);
+  gpsCircle.setLatLng([gps.lat, gps.lon]).setRadius(gps.acc);
+  if (!geo.hasLayer(gpsMarker)) { gpsMarker.addTo(geo); gpsCircle.addTo(geo); }
+}
+function setSimPos(lat, lon, reroute = true) {
+  gps = { lat, lon, acc: 5, sim: true };
+  showGps();
+  $('#gpsInfo').textContent = 'SIMULATION';
+  updateHud();
+  if (reroute && targetCtl()) $('#btnGo').click();
+}
+$('#chkSim').addEventListener('change', () => {
+  simOn = $('#chkSim').checked;
+  $('#btnSimStep').classList.toggle('hidden', !simOn);
+  document.body.classList.toggle('simulating', simOn);
+  if (simOn) {
+    gps = null;
+    $('#gpsInfo').textContent = 'SIMULATION';
+    $('#simInfo').textContent = 'Touche la carte pour te placer.';
+    toast('Simulation : touche la carte pour dire où tu es. Le vrai GPS est ignoré.', 5000);
+  } else {
+    gps = null;
+    if (geo.hasLayer(gpsMarker)) { geo.removeLayer(gpsMarker); geo.removeLayer(gpsCircle); }
+    $('#gpsInfo').textContent = 'GPS…';
+    $('#simInfo').textContent = '';
+    updateHud();
+    toast('Simulation arrêtée, retour au vrai GPS');
+  }
+});
+$('#btnSimStep').addEventListener('click', () => {
+  if (!gps) return toast('Touche d’abord la carte pour te placer');
+  const t = targetCtl();
+  if (!currentLeg || !t || currentLeg.target !== t.id) return toast('Choisis une balise : l’itinéraire se calcule, puis avance');
+  // avance de 100 m le long de l'itinéraire, en partant du point le plus proche
+  const pts = currentLeg.pts.map((ll) => proj.toXY(ll[0] ?? ll.lat, ll[1] ?? ll.lng));
+  const me = proj.toXY(gps.lat, gps.lon);
+  let k = 0, best = Infinity;
+  pts.forEach((p, i) => { const d = distXY(p, me); if (d < best) { best = d; k = i; } });
+  let left = 100, cur = pts[k], i = k;
+  while (i < pts.length - 1 && left > 0) {
+    const nx = pts[i + 1], d = distXY(cur, nx);
+    if (d >= left) { cur = [cur[0] + (nx[0] - cur[0]) * left / d, cur[1] + (nx[1] - cur[1]) * left / d]; left = 0; }
+    else { left -= d; cur = nx; i++; }
+  }
+  const ll = xyToLL(cur);
+  setSimPos(ll[0] ?? ll.lat, ll[1] ?? ll.lng, false);
+  if ($('#chkFollow').checked) geo.panTo([gps.lat, gps.lon], { animate: false });
+  if (distXY(cur, cXY(t)) < 15) toast('Arrivé à la balise ' + t.num + ' : touche ✓ Pointée');
+});
+
 // ---------------------------------------------------------------- GPS
 if ('geolocation' in navigator) {
   navigator.geolocation.watchPosition(
     (p) => {
+      if (simOn) return;
       gps = { lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy };
       gpsMarker.setLatLng([gps.lat, gps.lon]);
       gpsCircle.setLatLng([gps.lat, gps.lon]).setRadius(gps.acc);
@@ -1731,4 +1789,4 @@ document.addEventListener('visibilitychange', () => {
 })();
 
 // Exposé pour les tests automatiques
-window.__mn = { S, geo, photo, get forbidAuto() { return forbidAuto; }, get H() { return H; }, get gridInfo() { return gridInfo; }, imgToGeo, call, CLASS_LABELS };
+window.__mn = { S, geo, photo, get forbidAuto() { return forbidAuto; }, get H() { return H; }, get gridInfo() { return gridInfo; }, get gps() { return gps; }, imgToGeo, call, CLASS_LABELS };
