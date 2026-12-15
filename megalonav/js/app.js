@@ -41,7 +41,7 @@ const S = Object.assign(
   loadState() || {}
 );
 S.settings = { ...DEFAULT_SETTINGS, ...S.settings };
-export const VERSION = 'v4.4';
+export const VERSION = 'v4.5';
 document.getElementById('appVer').textContent = VERSION;
 
 // ---------------------------------------------------------------- mise à jour de l'appli
@@ -464,6 +464,67 @@ $('#btnTiles').addEventListener('click', async () => {
   busy(null);
   toast(`${urls.length - fail} tuiles en cache${fail ? `, ${fail} échecs` : ''}`);
 });
+
+// Export de la zone en MBTiles (Plan IGN, Licence Ouverte Etalab 2.0) pour Locus Map et autres applis GPS.
+function loadSqlJs() {
+  if (window.initSqlJs) return window.initSqlJs({ locateFile: (f) => 'vendor/sqljs/' + f });
+  return new Promise((res, rej) => {
+    const sc = document.createElement('script');
+    sc.src = 'vendor/sqljs/sql-wasm.js';
+    sc.onload = () => window.initSqlJs({ locateFile: (f) => 'vendor/sqljs/' + f }).then(res, rej);
+    sc.onerror = () => rej(new Error('module SQLite introuvable'));
+    document.head.appendChild(sc);
+  });
+}
+async function exportMbtiles() {
+  if (!S.bbox) return toast('Prépare d’abord la zone (onglet Zone)', 4000);
+  const tpl = IGN('GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2', 'image/png');
+  const jobs = [];
+  for (let z = 12; z <= 17; z++) {
+    const t1 = geo.project([S.bbox.n, S.bbox.w], z).divideBy(256).floor();
+    const t2 = geo.project([S.bbox.s, S.bbox.e], z).divideBy(256).floor();
+    for (let x = t1.x; x <= t2.x; x++) for (let y = t1.y; y <= t2.y; y++) jobs.push({ z, x, y, u: tpl.replace('{z}', z).replace('{x}', x).replace('{y}', y) });
+  }
+  busy('Préparation de la carte pour Locus…');
+  let SQL;
+  try { SQL = await loadSqlJs(); } catch (e) { busy(null); return toast('Export impossible : ' + e.message, 5000); }
+  const db = new SQL.Database();
+  db.run('CREATE TABLE metadata (name TEXT, value TEXT); CREATE TABLE tiles (zoom_level INTEGER, tile_column INTEGER, tile_row INTEGER, tile_data BLOB); CREATE UNIQUE INDEX tile_index ON tiles (zoom_level, tile_column, tile_row);');
+  const meta = { name: 'Megalo-Nav Plan IGN', type: 'baselayer', version: '1', description: 'Plan IGN de la zone de course', format: 'png', minzoom: '12', maxzoom: '17',
+    bounds: [S.bbox.w, S.bbox.s, S.bbox.e, S.bbox.n].map((v) => v.toFixed(5)).join(','), attribution: '© IGN, Géoplateforme (Licence Ouverte Etalab 2.0)' };
+  const ins0 = db.prepare('INSERT INTO metadata VALUES (?, ?)');
+  for (const [k, v] of Object.entries(meta)) ins0.run([k, v]);
+  ins0.free();
+  const ins = db.prepare('INSERT OR REPLACE INTO tiles VALUES (?, ?, ?, ?)');
+  const cache = await caches.open('tiles-v1');
+  let done = 0, fail = 0;
+  const queue = jobs.slice();
+  await Promise.all(Array.from({ length: 6 }, async () => {
+    while (queue.length) {
+      const j = queue.shift();
+      try {
+        let r = await cache.match(j.u);
+        if (!r) { r = await fetch(j.u, { mode: 'cors' }); if (r.ok) await cache.put(j.u, r.clone()); }
+        if (r && r.ok) ins.run([j.z, j.x, (1 << j.z) - 1 - j.y, new Uint8Array(await r.arrayBuffer())]); else fail++;
+      } catch { fail++; }
+      done++;
+      if (done % 25 === 0) busy(`Carte pour Locus : ${done} / ${jobs.length} tuiles`);
+    }
+  }));
+  ins.free();
+  const bytes = db.export();
+  db.close();
+  busy(null);
+  if (fail > jobs.length / 2) return toast(`Trop de tuiles manquantes (${fail}) : reconnecte-toi au réseau et recommence`, 6000);
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/x-sqlite3' }));
+  a.download = 'Megalo-Nav-PlanIGN.mbtiles';
+  document.body.appendChild(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 5000);
+  toast(`Carte prête : ${jobs.length - fail} tuiles, ${(bytes.length / 1e6).toFixed(1)} Mo, dans Téléchargements`, 6000);
+}
+$('#btnMbtiles').addEventListener('click', exportMbtiles);
+window.__mbtiles = exportMbtiles;
 
 // ---------------------------------------------------------------- 2. PHOTO + CALAGE
 async function setPhotoBlob(blob, w, h) {
