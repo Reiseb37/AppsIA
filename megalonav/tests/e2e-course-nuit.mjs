@@ -105,6 +105,7 @@ await dl.saveAs('/tmp/e2e/leg.gpx');
 await page.click('#btnPunch'); await page.waitForTimeout(200); await idle(); await page.waitForTimeout(300);
 console.log('après pointée :', await page.textContent('#hudTarget'), '|', await page.textContent('#hudLeg'));
 await page.click('#btnReplan'); await idle(); await page.waitForTimeout(800); await idle(); await page.waitForTimeout(300);
+{ const [d] = await Promise.all([page.waitForEvent('download'), page.click('#btnGpxRest')]); await d.saveAs('/tmp/e2e/rest.gpx'); console.log('gpx reste', d.suggestedFilename()); }
 console.log('replan:', await page.textContent('#replanInfo'), '| target', await page.textContent('#hudTarget'), '|', await page.textContent('#hudLeg'));
 await page.screenshot({ path: 'shot-replan.png' });
 await page.click('#btnPrev'); await page.waitForTimeout(200); await idle(); await page.waitForTimeout(300);

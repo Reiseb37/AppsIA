@@ -41,7 +41,7 @@ const S = Object.assign(
   loadState() || {}
 );
 S.settings = { ...DEFAULT_SETTINGS, ...S.settings };
-export const VERSION = 'v3.0';
+export const VERSION = 'v3.1';
 document.getElementById('appVer').textContent = VERSION;
 
 // ---------------------------------------------------------------- mise à jour de l'appli
@@ -1685,6 +1685,28 @@ $('#btnGpxPlan').addEventListener('click', () => {
   download('megalonight-circuit.gpx', buildGPX('Megalonight circuit', [{ name: 'Circuit', pts: denseLL(all) }], wpts));
 });
 
+// GPX de tout le circuit restant (balises non pointées puis arrivée), pour Outdooractive
+$('#btnGpxRest').addEventListener('click', () => {
+  if (!S.plan || !S.plan.legs) return toast('Calcule d’abord le circuit (🔄)');
+  const all = [], wpts = [];
+  let k = 0;
+  S.plan.order.forEach((id, i) => {
+    if (S.race.visited.includes(id)) return;
+    const c = S.controls.find((x) => x.id === id);
+    const leg = S.plan.legs[i];
+    if (leg) for (const p of leg.pts) all.push(p);
+    const ll = cLL(c);
+    if (ll) wpts.push({ name: `${String(++k).padStart(2, '0')}-${c.num}${c.score === 5 ? '*' : ''}`, lat: ll.lat, lon: ll.lng, desc: `${c.score} pt` });
+  });
+  const last = S.plan.legs[S.plan.order.length];
+  if (last) for (const p of last.pts) all.push(p);
+  const f = cLL(finishNode());
+  if (f) wpts.push({ name: 'Arrivee', lat: f.lat, lon: f.lng });
+  if (all.length < 2) return toast('Plus de tracé à exporter : touche 🔄 pour refaire le circuit');
+  const hh = new Date().toTimeString().slice(0, 5).replace(':', 'h');
+  download(`megalonight-reste-${hh}.gpx`, buildGPX(`Megalonight reste ${hh}`, [{ name: 'Circuit restant', pts: denseLL(all) }], wpts));
+  toast(`GPX du circuit restant : ${k} balises jusqu’à l’arrivée. Ouvre-le avec Outdooractive.`, 4000);
+});
 
 $('#rngOpacity').value = S.opacity;
 $('#rngOpacityCal').value = S.opacity;
