@@ -133,6 +133,11 @@ await page.mouse.click(200, 300); await page.waitForTimeout(200);
 const pv1 = await page.isVisible('#pocket');
 await page.screenshot({ path: 'shot-poche.png' });
 await page.mouse.move(200, 400); await page.mouse.down(); await page.waitForTimeout(2300); await page.mouse.up(); await page.waitForTimeout(200);
+await page.waitForTimeout(800); await page.waitForFunction(() => document.querySelector('#busy').classList.contains('hidden'));
+await page.screenshot({ path: 'shot-ouSuisJe.png' });
+console.log('où suis-je : zoom', await page.evaluate(() => window.__mn.geo.getZoom()), '| hud', await page.textContent('#hudLeg'));
+await page.click('#btnPocketFab'); await page.waitForTimeout(200); console.log('retour poche en 1 geste', await page.isVisible('#pocket'));
+await page.mouse.move(200, 400); await page.mouse.down(); await page.waitForTimeout(2300); await page.mouse.up(); await page.waitForTimeout(800);
 console.log('poche : reste après un toucher', pv1, '| texte', await page.textContent('#pkTarget'), '| quittée après appui long', !(await page.isVisible('#pocket')));
 // pointage automatique
 {

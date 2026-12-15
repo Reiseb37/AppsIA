@@ -41,7 +41,7 @@ const S = Object.assign(
   loadState() || {}
 );
 S.settings = { ...DEFAULT_SETTINGS, ...S.settings };
-export const VERSION = 'v4.3';
+export const VERSION = 'v4.4';
 document.getElementById('appVer').textContent = VERSION;
 
 // ---------------------------------------------------------------- mise à jour de l'appli
@@ -2251,8 +2251,17 @@ function setPocket(on) {
     if (!mapLocked) { mapLocked = true; showLock(); }
     updatePocket();
     toast('Mode poche : range le téléphone, la montre prend le relais', 3000);
-  }
+  } else whereAmI();
 }
+// Sortie du mode poche : vue « où suis-je » immédiate
+function whereAmI() {
+  if (currentTab !== 'course') showTab('course');
+  $('#chkFollow').checked = true;
+  if (gps) geo.setView([gps.lat, gps.lon], Math.max(geo.getZoom(), 17), { animate: false });
+  if (targetCtl() && (!currentLeg || currentLeg.target !== S.race.target || gps)) $('#btnGo').click();
+  updateHud();
+}
+$('#btnPocketFab').addEventListener('click', () => setPocket(true));
 $('#btnPocket').addEventListener('click', () => setPocket(true));
 const pk = $('#pocket');
 const pkStart = (e) => { e.preventDefault(); clearTimeout(pocketTimer); pk.classList.add('pressing'); pocketTimer = setTimeout(() => { pk.classList.remove('pressing'); navigator.vibrate && navigator.vibrate(80); setPocket(false); }, 2000); };
