@@ -41,7 +41,7 @@ const S = Object.assign(
   loadState() || {}
 );
 S.settings = { ...DEFAULT_SETTINGS, ...S.settings };
-export const VERSION = 'v3.1';
+export const VERSION = 'v3.2';
 document.getElementById('appVer').textContent = VERSION;
 
 // ---------------------------------------------------------------- mise à jour de l'appli
@@ -334,6 +334,7 @@ const ctlImgLayer = L.layerGroup().addTo(photo);
 const ctlGeoLayer = L.layerGroup().addTo(geo);
 const planLayer = L.layerGroup().addTo(geo);
 const legLayer = L.layerGroup().addTo(geo);
+const segLayer = L.layerGroup().addTo(geo);
 const zoneLayer = L.layerGroup().addTo(geo);
 let gridOverlay = null;
 const gpsMarker = L.marker([0, 0], { icon: L.divIcon({ className: '', html: '<div class="mk mk-gps"></div>', iconSize: [18, 18] }), interactive: false, zIndexOffset: 1000 });
@@ -352,8 +353,10 @@ function refreshLayers() {
   if (t === 'plan' || t === 'course') drawPlan();
   legLayer.clearLayers();
   if (t === 'course') drawLeg();
+  segLayer.clearLayers();
+  if (t === 'troncon') { drawSeg(); renderSegGrid(); }
   if (overlay) {
-    const want = H && (t === 'calage' || t === 'plan' || t === 'course');
+    const want = H && (t === 'calage' || t === 'plan' || t === 'course' || t === 'troncon');
     if (want && !geo.hasLayer(overlay)) overlay.addTo(geo);
     if (!want && geo.hasLayer(overlay)) geo.removeLayer(overlay);
   }
@@ -1006,6 +1009,7 @@ function drawCtlGeo() {
       $('#btnGo').click();
     };
     m.on('click', () => {
+      if (currentTab === 'troncon') return segTo(c.id);
       if (currentTab !== 'course') return;
       if (mapLocked) return toast('Carte verrouillée 🔒 : utilise ◀ ▶, appuie longtemps sur une balise, ou touche 🔒 pour déverrouiller', 3500);
       pick();
@@ -1685,6 +1689,66 @@ $('#btnGpxPlan').addEventListener('click', () => {
   download('megalonight-circuit.gpx', buildGPX('Megalonight circuit', [{ name: 'Circuit', pts: denseLL(all) }], wpts));
 });
 
+// ---------------------------------------------------------------- 6. TRONÇON
+// Itinéraire seul, de ma position jusqu'à une balise choisie, avec son GPX.
+let segLeg = null, segTarget = null, segMode = localStorage.getItem('megalonav_segmode') || 'mixte';
+function drawSeg() {
+  if (segLeg) L.polyline(segLeg.pts, { color: '#00e5ff', weight: 7, opacity: 0.95, interactive: false }).addTo(segLayer);
+}
+function renderSegGrid() {
+  const g = $('#segGrid');
+  const list = PC().slice().sort((a, b) => a.num - b.num);
+  g.innerHTML = '';
+  if (!list.length) { g.innerHTML = '<p class="hint">Pas encore de balises (onglet 3).</p>'; return; }
+  for (const c of list) {
+    const b = document.createElement('button');
+    b.textContent = c.num + (c.score === 5 ? '★' : '');
+    b.className = (c.score === 5 ? 'five ' : '') + (S.race.visited.includes(c.id) ? 'done ' : '') + (c.id === segTarget ? 'sel' : '');
+    b.addEventListener('click', () => segTo(c.id));
+    g.appendChild(b);
+  }
+  const f = document.createElement('button');
+  f.textContent = '🏁'; f.title = 'Arrivée'; f.className = segTarget === 'finish' ? 'sel' : '';
+  f.addEventListener('click', () => segTo('finish'));
+  g.appendChild(f);
+}
+$$('#segMode button').forEach((b) => {
+  b.classList.toggle('sel', b.dataset.mode === segMode);
+  b.addEventListener('click', () => {
+    segMode = b.dataset.mode;
+    localStorage.setItem('megalonav_segmode', segMode);
+    $$('#segMode button').forEach((x) => x.classList.toggle('sel', x === b));
+    if (segTarget) segTo(segTarget);
+  });
+});
+async function segTo(id) {
+  if (!checkReady(false)) return;
+  segTarget = id;
+  const c = id === 'finish' ? finishNode() : S.controls.find((x) => x.id === id);
+  const to = c && cXY(c), from = currentXY();
+  if (!to) return toast('Balise introuvable');
+  if (!from) return toast('Pas de position : active le GPS ou la simulation (onglet Course)');
+  renderSegGrid();
+  try {
+    busy('Calcul du tronçon…');
+    const r = await call('route', { mode: segMode, from, to, settings: S.settings });
+    segLeg = { id, name: id === 'finish' ? 'Arrivee' : String(c.num), mode: segMode, pts: r.pts.map(xyToLL), min: r.minutes, len: r.lengthM };
+    $('#segInfo').textContent = `→ ${id === 'finish' ? 'Arrivée' : c.num} · ${segMode} · ${fmtM(r.lengthM)} · ~${fmtMin(r.minutes)} · Az ${Math.round(bearingXY(from, to))}°`;
+    refreshLayers();
+    geo.fitBounds(L.latLngBounds(segLeg.pts), { padding: [40, 40], animate: false });
+  } catch (err) {
+    toast('Erreur : ' + err.message, 4000);
+  } finally { busy(null); }
+}
+$('#btnSegGpx').addEventListener('click', () => {
+  if (!segLeg) return toast('Choisis d’abord une balise');
+  const end = segLeg.pts[segLeg.pts.length - 1];
+  const ll = Array.isArray(end) ? { lat: end[0], lng: end[1] } : end;
+  const name = `Vers ${segLeg.name} (${segLeg.mode})`;
+  download(`troncon-${segLeg.name}-${segLeg.mode}.gpx`, buildGPX(name, [{ name, pts: denseLL(segLeg.pts) }], [{ name: segLeg.name, lat: ll.lat, lon: ll.lng }]));
+  toast('GPX du tronçon enregistré : ouvre-le avec Outdooractive', 3500);
+});
+
 // GPX de tout le circuit restant (balises non pointées puis arrivée), pour Outdooractive
 $('#btnGpxRest').addEventListener('click', () => {
   if (!S.plan || !S.plan.legs) return toast('Calcule d’abord le circuit (🔄)');
@@ -1874,7 +1938,7 @@ function expressStep() {
 function updateExpress() {
   const bar = $('#express');
   if (!bar) return;
-  if (currentTab === 'course' || sim) { bar.classList.add('hidden'); return; }
+  if (currentTab === 'course' || currentTab === 'troncon' || sim) { bar.classList.add('hidden'); return; }
   const st = expressStep();
   bar.classList.remove('hidden');
   $('#exStep').textContent = st.txt;

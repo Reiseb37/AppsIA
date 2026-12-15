@@ -121,6 +121,14 @@ console.log('visited', v0, '→', await page.evaluate(() => window.__mn.S.race.v
 await page.screenshot({ path: 'shot-undo.png' });
 await page.click('#btnNext'); await page.waitForTimeout(200); await idle(); await page.waitForTimeout(300);
 console.log('next:', await page.textContent('#hudTarget'));
+await page.click('[data-tab=troncon]'); await page.waitForTimeout(300);
+await page.locator('#segGrid button').nth(2).click(); await page.waitForTimeout(300); await idle(); await page.waitForTimeout(300);
+console.log('seg', await page.textContent('#segInfo'));
+await page.click('#segMode [data-mode=chemins]'); await page.waitForTimeout(300); await idle(); await page.waitForTimeout(300);
+console.log('seg chemins', await page.textContent('#segInfo'));
+{ const [d] = await Promise.all([page.waitForEvent('download'), page.click('#btnSegGpx')]); console.log('seg gpx', d.suggestedFilename()); }
+await page.screenshot({ path: 'shot-troncon.png' });
+await page.click('[data-tab=course]'); await page.waitForTimeout(300);
 console.log('home', await page.textContent('#hudHome'));
 await page.click('#btnNight'); await page.waitForTimeout(300); await page.screenshot({ path: 'shot-night.png' }); await page.click('#btnNight');
 await page.click('[data-tab=zone]'); await page.waitForTimeout(1200); console.log('ready', await page.textContent('#readyInfo')); await page.screenshot({ path: 'shot-zone.png' });

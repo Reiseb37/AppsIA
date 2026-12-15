@@ -225,6 +225,23 @@
         </details>
       </div>
     </section>
+    <!-- 6. TRONÇON -->
+    <section id="tab-troncon" class="tab">
+      <div class="slot geo full"></div>
+      <div class="hud"><div id="segInfo" class="target">Choisis la balise à rejoindre</div></div>
+      <div class="panel compact">
+        <div class="row seg" id="segMode">
+          <button data-mode="direct">Direct</button>
+          <button data-mode="mixte" class="sel">Mixte</button>
+          <button data-mode="chemins">Chemins</button>
+        </div>
+        <div class="row">
+          <button id="btnSegGpx" class="primary big">📤 GPX de ce tronçon</button>
+        </div>
+        <div id="segGrid" class="segGrid"></div>
+        <p class="hint">Depuis ta position GPS (ou la simulation) jusqu’à la balise choisie. Les balises déjà pointées sont grisées.</p>
+      </div>
+    </section>
   </main>
 
   <div id="express" class="express hidden">
@@ -237,6 +254,7 @@
     <button data-tab="balises">3 Balises</button>
     <button data-tab="plan">4 Plan</button>
     <button data-tab="course">5 Course</button>
+    <button data-tab="troncon">6 Tronçon</button>
   </nav>
 
   <div id="hidden" style="display:none">

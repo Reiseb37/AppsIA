@@ -175,3 +175,12 @@ details.more summary { font-size: 16px; color: var(--mute); padding: 12px 4px; c
 /* mode nuit rouge : préserve la vision de nuit */
 html.night { filter: grayscale(1) sepia(1) saturate(7) hue-rotate(-45deg) brightness(.6) contrast(1.15); }
 html.night body { background: #000; }
+
+.segGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); gap: 6px; margin: 6px 0; }
+.segGrid button { min-height: 58px; font-size: 22px; font-weight: 800; padding: 4px; }
+.segGrid button.five { color: var(--mag); border-color: var(--mag); }
+.segGrid button.done { opacity: .4; }
+nav button { font-size: 13px; padding: 12px 1px; }
+#tab-troncon .panel { max-height: 52%; }
+#tab-troncon .segGrid { max-height: 26vh; overflow-y: auto; }
+body[data-tab=troncon] #toast { top: calc(150px + env(safe-area-inset-top)); font-size: 17px; }
