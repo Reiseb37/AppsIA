@@ -127,6 +127,7 @@ console.log('visited', v0, '→', await page.evaluate(() => window.__mn.S.race.v
 await page.screenshot({ path: 'shot-undo.png' });
 await page.click('#btnNext'); await page.waitForTimeout(200); await idle(); await page.waitForTimeout(300);
 console.log('next:', await page.textContent('#hudTarget'));
+{ const n = await page.evaluate(() => (window.__mn.S.race.track || []).length); const [d] = await Promise.all([page.waitForEvent('download'), page.evaluate(() => document.getElementById('btnGpxTrack').click())]); await d.saveAs('/tmp/e2e/trace.gpx'); console.log('trace', n, 'points', d.suggestedFilename()); }
 await page.click('#btnPocket'); await page.waitForTimeout(300);
 await page.mouse.click(200, 300); await page.waitForTimeout(200);
 const pv1 = await page.isVisible('#pocket');

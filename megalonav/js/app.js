@@ -41,7 +41,7 @@ const S = Object.assign(
   loadState() || {}
 );
 S.settings = { ...DEFAULT_SETTINGS, ...S.settings };
-export const VERSION = 'v4.2';
+export const VERSION = 'v4.3';
 document.getElementById('appVer').textContent = VERSION;
 
 // ---------------------------------------------------------------- mise à jour de l'appli
@@ -358,6 +358,7 @@ function refreshLayers() {
   if (t === 'course') drawLeg();
   segLayer.clearLayers();
   if (t === 'troncon') { drawSeg(); renderSegGrid(); }
+  if (typeof drawTrack === 'function') drawTrack();
   if (overlay) {
     const want = H && (t === 'calage' || t === 'plan' || t === 'course' || t === 'troncon');
     if (want && !geo.hasLayer(overlay)) overlay.addTo(geo);
@@ -1437,6 +1438,7 @@ $('#btnPlan').addEventListener('click', async () => {
     S.plan = { nodes, T, order, time: res.time, score: res.score, legs };
     delete $('#planInfo').dataset.stale;
     S.race.visited = [];
+    S.race.track = [];
     S.race.target = order[0] || null;
     save();
     refreshLayers();
@@ -2184,6 +2186,51 @@ function showHome() {
   homeLevel = lvl;
 }
 
+// ---------------------------------------------------------------- TRACE PARCOURUE
+// Chaque position GPS (précision < 50 m, tous les 5 m) est gardée dans S.race.track
+// pendant la course : affichée en blanc sur la carte et exportable en GPX.
+let trackSaveAt = 0;
+const trackLayer = L.layerGroup().addTo(geo);
+function recordTrack(lat, lon, acc) {
+  if (!S.race) return;
+  if (!S.race.track) S.race.track = [];
+  const tr = S.race.track;
+  if (acc > 50 || !(S.plan || S.race.visited.length)) return;
+  const last = tr[tr.length - 1];
+  if (last) {
+    const d = Math.hypot((lat - last[0]) * 111000, (lon - last[1]) * 111000 * Math.cos((lat * Math.PI) / 180));
+    if (d < 5) return;
+  }
+  tr.push([+lat.toFixed(6), +lon.toFixed(6), Math.round(Date.now() / 1000)]);
+  if (Date.now() - trackSaveAt > 20000) { trackSaveAt = Date.now(); save(); }
+  drawTrack();
+}
+function drawTrack() {
+  trackLayer.clearLayers();
+  const tr = S.race && S.race.track;
+  if (!tr || tr.length < 2 || !(currentTab === 'course' || currentTab === 'troncon')) return;
+  L.polyline(tr.map((p) => [p[0], p[1]]), { color: '#ffffff', weight: 3, opacity: 0.75, dashArray: '2 6', interactive: false }).addTo(trackLayer);
+}
+$('#btnGpxTrack').addEventListener('click', () => {
+  const tr = S.race && S.race.track;
+  if (!tr || tr.length < 2) return toast('Pas encore de trace enregistrée (elle démarre avec le circuit)');
+  const d = new Date(tr[0][2] * 1000);
+  const name = `MN ${String(d.getHours()).padStart(2, '0')}h${String(d.getMinutes()).padStart(2, '0')} Ma trace`;
+  const out = ['<?xml version="1.0" encoding="UTF-8"?>', '<gpx version="1.1" creator="Megalo-Nav" xmlns="http://www.topografix.com/GPX/1/1">', `  <metadata><name>${name}</name></metadata>`];
+  for (const id of S.race.visited) { const c = S.controls.find((x) => x.id === id), ll = c && cLL(c); if (ll) out.push(`  <wpt lat="${ll.lat.toFixed(7)}" lon="${ll.lng.toFixed(7)}"><name>${c.num}</name></wpt>`); }
+  out.push(`  <trk><name>${name}</name><type>running</type><trkseg>`);
+  for (const [a, b, t] of tr) out.push(`    <trkpt lat="${a}" lon="${b}"><time>${new Date(t * 1000).toISOString()}</time></trkpt>`);
+  out.push('  </trkseg></trk>', '</gpx>');
+  download(name.replace(/ /g, '_') + '.gpx', out.join('\n'));
+  const km = tr.reduce((acc, p, i) => (i ? acc + Math.hypot((p[0] - tr[i - 1][0]) * 111000, (p[1] - tr[i - 1][1]) * 111000 * Math.cos((p[0] * Math.PI) / 180)) : 0), 0) / 1000;
+  toast(`Trace exportée : ${km.toFixed(2)} km, ${S.race.visited.length} balises pointées`, 4000);
+});
+$('#btnTrackClear').addEventListener('click', () => {
+  if (!S.race.track || !S.race.track.length) return toast('Trace déjà vide');
+  if (!confirm('Effacer la trace parcourue ? (les balises pointées restent)')) return;
+  S.race.track = []; save(); drawTrack(); toast('Trace effacée');
+});
+
 // ---------------------------------------------------------------- MODE POCHE
 // Écran noir (presque rien à afficher sur un écran OLED), écran maintenu allumé : l'appli reste
 // au premier plan, donc le GPS, le pointage auto et les alertes montre continuent.
@@ -2226,6 +2273,7 @@ function showGps() {
 }
 function setSimPos(lat, lon, reroute = true) {
   gps = { lat, lon, acc: 5, sim: true };
+  recordTrack(lat, lon, 5);
   showGps();
   $('#gpsInfo').textContent = 'SIMULATION';
   updateHud();
@@ -2276,6 +2324,7 @@ if ('geolocation' in navigator) {
     (p) => {
       if (simOn) return;
       lastFix = Date.now(); gpsLostWarned = false; $('#gpsInfo').classList.remove('lost');
+      recordTrack(p.coords.latitude, p.coords.longitude, p.coords.accuracy);
       gps = { lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy };
       gpsMarker.setLatLng([gps.lat, gps.lon]);
       gpsCircle.setLatLng([gps.lat, gps.lon]).setRadius(gps.acc);
