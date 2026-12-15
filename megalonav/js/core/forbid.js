@@ -2,7 +2,7 @@
 // (zones hachurées, traits infranchissables, routes interdites) et application à la grille.
 import { C } from './costs.js';
 import { fillPolygon, drawLine } from './raster.js';
-import { applyH } from './homography.js';
+import { applyH, invWarp } from './homography.js';
 
 export const F_OFF = 0, F_ZONE = 1, F_ROUTE = 2;
 
@@ -277,13 +277,13 @@ export function chainRoutes(labels, raw1, comps, w, h, mPerPx) {
  * auto : {labels, raw1, w, h, scale (px analyse par px photo), types: Uint8Array(id→type)} ou null
  * Hinv : local XY -> px photo ; manual : [{type, kind:'poly'|'line', xy:[[x,y]...]}]
  */
-export function applyForbidden(g, auto, Hinv, manual = []) {
+export function applyForbidden(g, auto, Hinv, manual = [], W = null) {
   const before = g.cls.slice();
   if (auto && Hinv) {
     const { labels, raw1, w, h, scale, types } = auto;
     // taille d'une cellule en px d'analyse (pour ne pas rater les traits fins)
     const cx = g.x0 + (g.W / 2) * g.cell, cy = g.y0 + (g.H / 2) * g.cell;
-    const p0 = applyH(Hinv, [cx, cy]), p1 = applyH(Hinv, [cx + g.cell, cy]);
+    const p0 = invWarp(Hinv, W, [cx, cy]), p1 = invWarp(Hinv, W, [cx + g.cell, cy]);
     const half = Math.max(0, Math.ceil((Math.hypot(p1[0] - p0[0], p1[1] - p0[1]) * scale) / 2));
     const hitRaw = (px, py) => {
       for (let dy = -half; dy <= half; dy++) {
@@ -300,7 +300,7 @@ export function applyForbidden(g, auto, Hinv, manual = []) {
       const y = g.y0 + (r + 0.5) * g.cell;
       for (let c = 0; c < g.W; c++) {
         const x = g.x0 + (c + 0.5) * g.cell;
-        const p = applyH(Hinv, [x, y]);
+        const p = invWarp(Hinv, W, [x, y]);
         const px = Math.round(p[0] * scale), py = Math.round(p[1] * scale);
         if (px < 0 || py < 0 || px >= w || py >= h) continue;
         const k = py * w + px;

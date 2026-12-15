@@ -1,6 +1,6 @@
 // Megalo-Nav : interface mobile.
 import { makeProjection, bearingXY, distXY } from './core/geo.js';
-import { computeTransform, applyH, cssMatrix3d } from './core/homography.js';
+import { computeTransform, applyH, cssMatrix3d, fitWarp, fwdWarp, invWarp } from './core/homography.js';
 import { fetchOverpass } from './core/osm.js';
 import { DEFAULT_SETTINGS, CLASS_LABELS } from './core/costs.js';
 import { buildGPX, densify } from './core/gpx.js';
@@ -41,7 +41,7 @@ const S = Object.assign(
   loadState() || {}
 );
 S.settings = { ...DEFAULT_SETTINGS, ...S.settings };
-export const VERSION = 'v3.3';
+export const VERSION = 'v3.4';
 document.getElementById('appVer').textContent = VERSION;
 
 // ---------------------------------------------------------------- mise à jour de l'appli
@@ -201,7 +201,7 @@ const ProjectiveImage = L.Layer.extend({
     const ctx = cv.getContext('2d');
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, cv.width, cv.height);
-    const N = 12, w = this.w, h = this.h, sk = this._k, src = this._src;
+    const N = W && !this.toGeo ? 24 : 12, w = this.w, h = this.h, sk = this._k, src = this._src;
     const P = [];
     for (let r = 0; r <= N; r++) for (let c = 0; c <= N; c++) {
       const ip = [(c / N) * w, (r / N) * h];
@@ -242,12 +242,13 @@ const ProjectiveImage = L.Layer.extend({
 });
 let overlay = null;
 
+let W = null; // correction des plis (null = homographie seule)
 function imgToGeo(p) {
-  const xy = applyH(H, p);
+  const xy = fwdWarp(H, W, p);
   const [lat, lon] = proj.toLatLon(xy[0], xy[1]);
   return L.latLng(lat, lon);
 }
-const imgToXY = (p) => applyH(H, p);
+const imgToXY = (p) => fwdWarp(H, W, p);
 const llToXY = (ll) => proj.toXY(ll.lat, ll.lng);
 const xyToLL = (xy) => proj.toLatLon(xy[0], xy[1]);
 
@@ -270,7 +271,7 @@ function cImg(c) {
   if (!c) return null;
   if (onSheet(c)) return c.img;
   if (c.geo && Hinv && proj) {
-    const p = applyH(Hinv, proj.toXY(c.geo[0], c.geo[1]));
+    const p = invWarp(Hinv, W, proj.toXY(c.geo[0], c.geo[1]));
     if (S.photo && p[0] > -50 && p[1] > -50 && p[0] < S.photo.w + 50 && p[1] < S.photo.h + 50) return p;
   }
   return null;
@@ -323,6 +324,7 @@ function showTab(name) {
   if (name === 'course') { requestWake(); updateHud(); }
   if (name === 'zone') setTimeout(checkReady2, 500);
   showRef();
+  showAxes();
   updateExpress();
 }
 $$('#tabs button').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
@@ -520,7 +522,7 @@ $('#filePhoto').addEventListener('change', onPhotoFile);
 $('#fileGallery').addEventListener('change', onPhotoFile);
 
 function recomputeH() {
-  H = Hinv = null;
+  H = Hinv = null; W = null;
   const real = S.cal.filter((c) => !c.v);
   const used = real.length >= 4 ? real : S.cal;
   if (used.length >= 2) {
@@ -529,6 +531,16 @@ function recomputeH() {
       const t = computeTransform(used.map((c) => c.img), used.map((c) => proj.toXY(c.geo[0], c.geo[1])));
       H = t.H; Hinv = t.Hinv;
       S._res = t.residuals; S._rms = t.rms; S._kind = t.kind;
+      // plis : dès 5 vrais points, l'écart restant est corrigé localement
+      if (real.length >= 5 && S.foldFix !== false) {
+        try {
+          const d = real.map((c) => { const q = applyH(H, c.img), g = proj.toXY(c.geo[0], c.geo[1]); return [g[0] - q[0], g[1] - q[1]]; });
+          W = fitWarp(real.map((c) => c.img), d);
+          S._kind = t.kind + ' + plis';
+          S._rmsH = t.rms;
+          S._res = real.map(() => 0); S._rms = 0;
+        } catch { W = null; }
+      }
     } catch (err) {
       S._res = null;
       toast(err.message);
@@ -1216,7 +1228,7 @@ function bakeForbid() {
   // emprise de la carte photographiée : l'itinéraire ne doit pas en sortir
   const { w, h } = S.photo;
   const quad = [[0, 0], [w, 0], [w, h], [0, h]].map(imgToXY);
-  return { auto, Hinv, manual, quad };
+  return { auto, Hinv, manual, quad, W };
 }
 const baked = {}; // interdits des autres feuilles
 
@@ -1847,6 +1859,37 @@ async function checkReady2() {
 }
 $('#btnReady').addEventListener('click', checkReady2);
 
+// ---------------------------------------------------------------- AXES OSM EN BLEU (contrôle du calage)
+let axesLayer = null;
+async function makeAxes() {
+  if (axesLayer) return axesLayer;
+  const osm = await idbGet('osm');
+  if (!osm) return null;
+  if (!geo.getPane('axesPane')) { const pn = geo.createPane('axesPane'); pn.style.zIndex = 450; pn.style.pointerEvents = 'none'; }
+  axesLayer = L.layerGroup();
+  const big = /^(motorway|trunk|primary|secondary|tertiary|unclassified|residential)/;
+  for (const el of osm.elements || []) {
+    if (el.type !== 'way' || !el.geometry || !el.tags || !el.tags.highway) continue;
+    const hw = el.tags.highway, main = big.test(hw);
+    if (!main && !/^(track|path|footway|bridleway|cycleway|service|living_street|steps)$/.test(hw)) continue;
+    L.polyline(el.geometry.map((g) => [g.lat, g.lon]), { pane: 'axesPane', color: main ? '#0a84ff' : '#00b7ff', weight: main ? 4 : 2.5, opacity: 0.95, dashArray: main ? null : '6 4', interactive: false }).addTo(axesLayer);
+  }
+  return axesLayer;
+}
+async function showAxes() {
+  const want = $('#chkAxes').checked && (currentTab === 'calage' || currentTab === 'course' || currentTab === 'troncon');
+  if (want) { const l = await makeAxes(); if (!l) { $('#chkAxes').checked = false; return toast('Télécharge d’abord la zone (onglet 1)'); } if (!geo.hasLayer(l)) l.addTo(geo); }
+  else if (axesLayer && geo.hasLayer(axesLayer)) geo.removeLayer(axesLayer);
+}
+$('#chkAxes').addEventListener('change', () => { localStorage.setItem('megalonav_axes', $('#chkAxes').checked ? '1' : '0'); showAxes(); });
+$('#chkAxes').checked = localStorage.getItem('megalonav_axes') === '1';
+$('#chkFold').checked = S.foldFix !== false;
+$('#chkFold').addEventListener('change', (e) => { S.foldFix = e.target.checked; recomputeH(); save(); refreshLayers(); afterFoldInfo(); });
+function afterFoldInfo() {
+  const real = S.cal.filter((c) => !c.v).length;
+  toast(W ? `Plis corrigés avec ${real} points : chaque point tombe juste (écart avant correction ${Math.round(S._rmsH || 0)} m)` : real >= 5 ? 'Correction des plis désactivée' : `Pour corriger un pli, ajoute des points de part et d’autre (${real}/5)`, 4500);
+}
+
 // ---------------------------------------------------------------- CARTE DE RÉFÉRENCE (même terrain qu'une année passée)
 // La carte d'une course passée, déjà calée, s'affiche sous la nouvelle photo à la place du fond IGN :
 // mêmes chemins, mêmes symboles, la superposition se fait en quelques secondes.
@@ -1925,7 +1968,7 @@ function autoPlaceFixed() {
   let did = false;
   for (const k of ['start', 'finish']) {
     if (S[k] || !f[k]) continue;
-    const img = applyH(Hinv, proj.toXY(f[k][0], f[k][1]));
+    const img = invWarp(Hinv, W, proj.toXY(f[k][0], f[k][1]));
     if (!S.photo || img[0] < 0 || img[1] < 0 || img[0] > S.photo.w || img[1] > S.photo.h) continue;
     S[k] = { img, sheet: SH() };
     did = true;

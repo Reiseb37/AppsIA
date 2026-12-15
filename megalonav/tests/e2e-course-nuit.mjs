@@ -129,6 +129,11 @@ console.log('seg chemins', await page.textContent('#segInfo'));
 { const [d] = await Promise.all([page.waitForEvent('download'), page.click('#btnSegGpx')]); await d.saveAs('/tmp/e2e/seg.gpx'); console.log('seg gpx', d.suggestedFilename()); }
 await page.screenshot({ path: 'shot-troncon.png' });
 await page.click('[data-tab=course]'); await page.waitForTimeout(300);
+await page.click('[data-tab=calage]'); await page.waitForTimeout(300);
+await page.check('#chkAxes'); await page.waitForTimeout(800);
+console.log('axes', await page.evaluate(() => document.querySelectorAll('.leaflet-axesPane-pane path').length), '| calage', await page.evaluate(() => window.__mn.S._kind + ' rmsH=' + (window.__mn.S._rmsH||0).toFixed(1)));
+await page.screenshot({ path: 'shot-axes.png' });
+await page.click('[data-tab=course]'); await page.waitForTimeout(300);
 console.log('home', await page.textContent('#hudHome'));
 await page.click('#btnNight'); await page.waitForTimeout(300); await page.screenshot({ path: 'shot-night.png' }); await page.click('#btnNight');
 await page.click('[data-tab=zone]'); await page.waitForTimeout(1200); console.log('ready', await page.textContent('#readyInfo')); await page.screenshot({ path: 'shot-zone.png' });

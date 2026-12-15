@@ -338,3 +338,17 @@ test('ajustement auto : la photo se recale sur les routes après un calage gross
     assert.ok(Math.hypot(q[0] - t[0], q[1] - t[1]) < 15, JSON.stringify([p, q, t]));
   }
 });
+
+test('correction des plis : points exacts, aller-retour stable, décalage réduit', async () => {
+  const m = await import('../js/core/homography.js');
+  const H = [1, 0, 0, 0, -1, 0, 0, 0, 1];
+  const src = [[0, 0], [2000, 0], [0, 1000], [2000, 1000], [800, 500], [1200, 500], [1000, 0], [1000, 1000]];
+  const truth = (p) => [p[0] + (p[0] > 1000 ? 30 * Math.min(1, (p[0] - 1000) / 200) : 0), -p[1]];
+  const d = src.map((p) => { const t = truth(p); return [t[0] - p[0], t[1] + p[1]]; });
+  const W = m.fitWarp(src, d);
+  for (const p of src) { const f = m.fwdWarp(H, W, p), t = truth(p); assert.ok(Math.hypot(f[0] - t[0], f[1] - t[1]) < 0.01); }
+  const p = [1500, 300], f = m.fwdWarp(H, W, p), t = truth(p);
+  assert.ok(Math.hypot(f[0] - t[0], f[1] - t[1]) < 5, 'décalage réduit');
+  const b = m.invWarp(H, W, f);
+  assert.ok(Math.hypot(b[0] - p[0], b[1] - p[1]) < 0.05, 'aller-retour');
+});

@@ -52,7 +52,7 @@ const handlers = {
     grid.cls.set(baseCls);
     // plusieurs feuilles (A3 + A5…) : on applique les interdits de chacune
     const list = sheets || [{ auto, Hinv, manual }];
-    for (const sh of list) if (sh.auto || (sh.manual && sh.manual.length)) applyForbidden(grid, sh.auto, sh.Hinv, sh.manual || []);
+    for (const sh of list) if (sh.auto || (sh.manual && sh.manual.length)) applyForbidden(grid, sh.auto, sh.Hinv, sh.manual || [], sh.W || null);
     let nz = 0, nr = 0;
     for (const v of grid.cls) { if (v === 20) nz++; else if (v === 21) nr++; }
     // hors de toutes les cartes photographiées : infranchissable

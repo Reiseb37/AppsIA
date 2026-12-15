@@ -75,6 +75,10 @@
           <button id="anR">→</button>
         </div>
         <div class="row sheetBar"><select class="selSheet" aria-label="Carte"></select><button class="btnSheetAdd">＋ Carte</button><button class="btnSheetDel">🗑 Supprimer</button></div>
+        <div class="row">
+          <label class="chk big"><input type="checkbox" id="chkAxes"> 🔵 Routes et chemins en bleu</label>
+          <label class="chk big"><input type="checkbox" id="chkFold" checked> Corriger les plis (5 points et +)</label>
+        </div>
         <div class="row" id="sameRow">
           <label class="chk big"><input type="checkbox" id="chkSame" checked> Même terrain que la carte de référence</label>
         </div>
@@ -94,7 +98,7 @@
           <button id="btnKeepRef">📌 Garder cette carte calée comme référence</button>
         </div>
         <div class="row small">
-          <label class="chk">Plan<input type="range" id="rngOpacityCal" min="0" max="1" step="0.05"></label>
+          <label class="chk">Transparence<input type="range" id="rngOpacityCal" min="0" max="1" step="0.05"></label>
           <label class="chk"><input type="checkbox" id="chkSync" checked> Carte suit la photo</label>
         </div>
         <div id="calInfo" class="info"></div>
