@@ -404,6 +404,23 @@ export function crossRuns(rgba, w, h, mPerPx, opts = {}) {
  * auto : {labels, raw1, w, h, scale (px analyse par px photo), types: Uint8Array(id→type)} ou null
  * Hinv : local XY -> px photo ; manual : [{type, kind:'poly'|'line', xy:[[x,y]...]}]
  */
+// Végétation verte de la carte de course : 0 rien, 1 clair (lent), 2 moyen (difficile), 3 foncé (très dense).
+// Le vert ISOM a nettement plus de vert que de rouge et de bleu ; l'olive (zones bâties) et le jaune non.
+// Moyenne sur ~25 m pour fondre les rayures (sous-bois) dans une densité.
+export function vegLevels(rgba, w, h, mPerPx = 3) {
+  const N = w * h, g = new Float32Array(N);
+  for (let i = 0; i < N; i++) {
+    const R = rgba[4 * i], G = rgba[4 * i + 1], B = rgba[4 * i + 2];
+    g[i] = Math.max(0, Math.min(80, G - Math.max(R, B)));
+  }
+  const gb = boxMean(g, w, h, Math.max(2, Math.round(12 / mPerPx)));
+  const out = new Uint8Array(N);
+  for (let i = 0; i < N; i++) out[i] = gb[i] >= 20 ? 3 : gb[i] >= 11 ? 2 : gb[i] >= 6 ? 1 : 0;
+  return out;
+}
+const VEG_OK = new Set([C.UNKNOWN, C.FOREST, C.SCRUB, C.MEADOW, C.FARMLAND, C.VINEYARD, C.PARK]);
+const VEG_CLS = [0, C.VEG_SLOW, C.VEG_DIFF, C.VEG_FIGHT];
+
 // Petits chemins lus sur la photo : posés comme « sentier » seulement sur du terrain ordinaire
 // (jamais sur une clôture, une rivière, de l'eau, un bâtiment ni une route déjà connue).
 const PATH_OK = new Set([C.UNKNOWN, C.FOREST, C.SCRUB, C.MEADOW, C.FARMLAND, C.VINEYARD, C.PARK, C.BUILT]);
@@ -418,6 +435,21 @@ export function applyForbidden(g, auto, Hinv, manual = [], W = null) {
   applyPaths(g, manual.filter((m) => m.type === F_PATH));
   manual = manual.filter((m) => m.type !== F_PATH);
   const before = g.cls.slice();
+  if (auto && Hinv && auto.veg) {
+    const { veg, w, h, scale } = auto;
+    for (let r = 0; r < g.H; r++) {
+      const y = g.y0 + (r + 0.5) * g.cell;
+      for (let c = 0; c < g.W; c++) {
+        const k0 = r * g.W + c;
+        if (!VEG_OK.has(g.cls[k0])) continue;
+        const p = invWarp(Hinv, W, [g.x0 + (c + 0.5) * g.cell, y]);
+        const px = Math.round(p[0] * scale), py = Math.round(p[1] * scale);
+        if (px < 0 || py < 0 || px >= w || py >= h) continue;
+        const v = veg[py * w + px];
+        if (v) g.cls[k0] = VEG_CLS[v];
+      }
+    }
+  }
   if (auto && Hinv) {
     const { labels, raw1, w, h, scale, types } = auto;
     // taille d'une cellule en px d'analyse (pour ne pas rater les traits fins)

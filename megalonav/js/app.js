@@ -4,7 +4,7 @@ import { computeTransform, applyH, cssMatrix3d, fitWarp, fwdWarp, invWarp } from
 import { fetchOverpass } from './core/osm.js';
 import { DEFAULT_SETTINGS, CLASS_LABELS } from './core/costs.js';
 import { buildGPX, densify } from './core/gpx.js';
-import { detectForbidden, crossRuns, addRouteRuns, F_OFF, F_ZONE, F_ROUTE, F_PATH } from './core/forbid.js';
+import { detectForbidden, crossRuns, addRouteRuns, vegLevels, F_OFF, F_ZONE, F_ROUTE, F_PATH } from './core/forbid.js';
 import { dashedPaths } from './core/paths.js';
 import { autoFit, darkLinePoints, roadDistance } from './core/autofit.js';
 import { C } from './core/costs.js';
@@ -42,7 +42,7 @@ const S = Object.assign(
   loadState() || {}
 );
 S.settings = { ...DEFAULT_SETTINGS, ...S.settings };
-export const VERSION = 'v5.2';
+export const VERSION = 'v5.3';
 document.getElementById('appVer').textContent = VERSION;
 
 // ---------------------------------------------------------------- mise à jour de l'appli
@@ -393,7 +393,7 @@ async function buildGridFromOSM(osm) {
   updateInfos();
 }
 
-const CLASS_COLORS = ['#c8c8a0', '#ffffff', '#f2f2f2', '#000000', '#4caf50', '#1b5e20', '#d4e157', '#ffcc80', '#a1887f', '#bdbdbd', '#2196f3', '#424242', '#e91e63', '#64b5f6', '#0d47a1', '#9c27b0', '#4dd0e1', '#795548', '#aed581', '#33691e', '#ff0000', '#ff9800'];
+const CLASS_COLORS = ['#c8c8a0', '#ffffff', '#f2f2f2', '#000000', '#4caf50', '#1b5e20', '#d4e157', '#ffcc80', '#a1887f', '#bdbdbd', '#2196f3', '#424242', '#e91e63', '#64b5f6', '#0d47a1', '#9c27b0', '#4dd0e1', '#795548', '#aed581', '#33691e', '#ff0000', '#ff9800', '#9ccc65', '#558b2f', '#1b3d0f'];
 function makeGridOverlay() {
   if (!gridInfo) return;
   const { W, H: Hh, cls } = gridInfo;
@@ -1021,6 +1021,8 @@ $('#btnCluesPaste').addEventListener('click', async () => {
   catch { toast('Collage bloqué : appuie longuement dans la case puis « Coller »', 4000); }
 });
 showClues();
+$('#chkVeg').checked = localStorage.getItem('megalonav_veg') !== '0';
+$('#chkVeg').addEventListener('change', (e) => { localStorage.setItem('megalonav_veg', e.target.checked ? '1' : '0'); toast('Touche 🔍 Relire pour appliquer', 3000); });
 $('#chkPaths').checked = localStorage.getItem('megalonav_paths') === '1';
 $('#chkPaths').addEventListener('change', (e) => {
   localStorage.setItem('megalonav_paths', e.target.checked ? '1' : '0');
@@ -1155,7 +1157,7 @@ function mPerPhotoPx() {
 $('#btnDetect').addEventListener('click', () => runDetect(false));
 // lancée toute seule à la première ouverture de l'onglet Balises une fois la carte calée
 // version de la lecture automatique : quand elle s'améliore, la photo déjà chargée est relue toute seule
-const DETECT_VER = 4;
+const DETECT_VER = 5;
 function autoDetect() {
   if (!S.photo || !H || runDetect.running) return;
   if (forbidAuto && S.detectVer === DETECT_VER) return;
@@ -1231,7 +1233,9 @@ async function runDetect(auto) {
       const near = ctlXY.some((p) => Math.hypot(p[0] - c.cx, p[1] - c.cy) * mPerPx < 120);
       if (near && c.sizeM < 150) c.type = c.auto = F_OFF;
     }
-    forbidAuto = { labels: res.labels, raw1: res.raw1, w, h, scale };
+    let veg = null;
+    if (localStorage.getItem('megalonav_veg') !== '0') { try { veg = vegLevels(rgba, w, h, mPerPx); } catch (e3) { console.warn('végétation', e3); } }
+    forbidAuto = { labels: res.labels, raw1: res.raw1, w, h, scale, veg };
     S.detectVer = DETECT_VER;
     await idbSet('forbidAuto', forbidAuto);
     S.forbidComps = res.comps.filter((c) => c.type !== F_OFF || c.sizeM >= 60).map((c) => ({ id: c.id, type: c.type, auto: c.auto, cx: c.cx, cy: c.cy, sizeM: c.sizeM }));

@@ -352,3 +352,26 @@ test('correction des plis : points exacts, aller-retour stable, décalage rédui
   const b = m.invWarp(H, W, f);
   assert.ok(Math.hypot(b[0] - p[0], b[1] - p[1]) < 0.05, 'aller-retour');
 });
+
+test('végétation verte dense lue sur la photo : l’itinéraire la contourne', async () => {
+  const { vegLevels, applyForbidden } = await import('../js/core/forbid.js');
+  // photo 400×300 px = 400×300 m : fond blanc, bloc vert foncé ISOM au centre (x 150..250, y 0..220)
+  const w = 400, h = 300, rgba = new Uint8ClampedArray(w * h * 4).fill(255);
+  for (let y = 0; y < 220; y++) for (let x = 150; x < 250; x++) { const i = 4 * (y * w + x); rgba[i] = 61; rgba[i + 1] = 165; rgba[i + 2] = 50; }
+  const veg = vegLevels(rgba, w, h, 1);
+  assert.equal(veg[100 * w + 200], 3);
+  assert.equal(veg[100 * w + 50], 0);
+  const g = buildGrid([{ kind: 'area', cls: C.FOREST, prio: 10, rings: [[[0, 0], [400, 0], [400, 300], [0, 300]]] }], { minX: 0, minY: 0, maxX: 400, maxY: 300 }, 5);
+  const Hinv = [1, 0, 0, 0, -1, 300, 0, 0, 1];
+  applyForbidden(g, { labels: new Uint16Array(w * h), raw1: new Uint8Array(w * h), w, h, scale: 1, types: new Uint8Array(2), veg }, Hinv, []);
+  const cell = (x, y) => g.cls[Math.floor((y - g.y0) / g.cell) * g.W + Math.floor((x - g.x0) / g.cell)];
+  assert.equal(cell(200, 200), C.VEG_FIGHT); // photo y 100 -> local y 200
+  assert.equal(cell(50, 200), C.FOREST);
+  for (const mode of ['direct', 'mixte']) {
+    const tab = costTable(mode, DEFAULT_SETTINGS);
+    const cost = costGrid(g, tab);
+    const r = routeAStar(g, cost, minOf(tab), [120, 200], [280, 200]);
+    const inside = r.pts.filter(([x, y]) => x > 165 && x < 235 && y > 90).length;
+    assert.equal(inside, 0, mode + ' traverse le vert dense');
+  }
+});

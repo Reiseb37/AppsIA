@@ -24,14 +24,18 @@ export const C = {
   HEDGE: 19,
   FORBIDDEN: 20, // zone interdite (carte de course) : infranchissable
   FORBIDDEN_ROUTE: 21, // route/chemin interdit : se traverse, ne se suit pas
+  // végétation lue en vert sur la carte de course (ISOM 406/408/410 et rayures 407/409)
+  VEG_SLOW: 22, // vert clair : course lente
+  VEG_DIFF: 23, // vert moyen : difficile
+  VEG_FIGHT: 24, // vert foncé / rayé dense : très difficile, à contourner
 };
-export const NCLASS = 22;
+export const NCLASS = 25;
 
 export const CLASS_LABELS = [
   'Inconnu', 'Route', 'Petite route', 'Chemin/sentier', 'Forêt', 'Broussailles', 'Prairie',
   'Champ', 'Vigne/verger', 'Zone bâtie', 'Eau', 'Bâtiment', 'Clôture/mur', 'Ruisseau',
   'Rivière', 'Autoroute/voie ferrée', 'Marais', 'Zone industrielle', 'Parc', 'Haie',
-  'Zone interdite', 'Route interdite',
+  'Zone interdite', 'Route interdite', 'Végétation lente', 'Végétation difficile', 'Végétation très dense',
 ];
 
 export const PATH_CLASSES = new Set([C.ROAD_BIG, C.ROAD_SMALL, C.PATH]);
@@ -62,7 +66,11 @@ export const BASE_COST = [
   8, // HEDGE
   Infinity, // FORBIDDEN
   6, // FORBIDDEN_ROUTE (traverser ≈ +1 min, suivre = très pénalisé)
+  2.4, // VEG_SLOW
+  3.8, // VEG_DIFF
+  8, // VEG_FIGHT
 ];
+const VEG = new Set([C.VEG_SLOW, C.VEG_DIFF, C.VEG_FIGHT]);
 // Classes dont le coût ne dépend pas du mode
 const FIXED = new Set([C.FORBIDDEN_ROUTE]);
 
@@ -81,7 +89,8 @@ export function costTable(mode, settings = DEFAULT_SETTINGS) {
     if (!isFinite(b)) { t[k] = Infinity; continue; }
     if (FIXED.has(k)) { t[k] = b * (mode === 'chemins' ? 2 : 1); continue; }
     if (mode === 'direct') {
-      t[k] = PATH_CLASSES.has(k) ? b : 1 + (Math.min(b, 4) - 1) * settings.night;
+      // même en « direct », on contourne la végétation dense (on y perd un temps fou)
+      t[k] = PATH_CLASSES.has(k) ? b : 1 + ((VEG.has(k) ? b : Math.min(b, 4)) - 1) * settings.night;
     } else if (mode === 'chemins') {
       t[k] = PATH_CLASSES.has(k) ? b : settings.pathPenalty + b;
     } else {
