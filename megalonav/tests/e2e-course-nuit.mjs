@@ -52,6 +52,22 @@ await page.screenshot({ path: '/tmp/e2e/shot-3b-interdits.png' });
 await page.screenshot({ path: '/tmp/e2e/shot-3-balises.png' });
 const errs = await page.evaluate((ll) => window.__mn.S.controls.map((c, i) => { const g = window.__mn.imgToGeo(c.img); return window.__mn.geo.distance(g, L.latLng(ll[i][0], ll[i][1])); }), pairs.ctlll);
 console.log('erreur position balises (m): max', Math.max(...errs).toFixed(1), 'moy', (errs.reduce((a, b) => a + b) / errs.length).toFixed(1));
+{ // verrouillage : pas de glisser, déplacement seulement via ✥ Déplacer
+  const drag = await page.evaluate(() => [...document.querySelectorAll('.leaflet-marker-draggable')].length);
+  const c0 = await page.evaluate(() => JSON.stringify(window.__mn.S.controls[0].img));
+  await page.evaluate(() => { const c = window.__mn.S.controls[0]; const ms = []; window.__mn.photo.eachLayer((l) => { if (l.getLatLng && l.options.icon && l.options.icon.options.html && l.options.icon.options.html.includes('>' + c.num + '<')) ms.push(l); }); ms[0].fire('click'); });
+  await page.waitForTimeout(200);
+  const kp = await page.isVisible('#ctlEdit');
+  await page.click('#ctlMove'); await page.waitForTimeout(200);
+  const drag2 = await page.evaluate(() => [...document.querySelectorAll('.leaflet-marker-draggable')].length);
+  await page.evaluate(() => { const c = window.__mn.S.controls[0]; window.__mn.photo.fire('click', { latlng: L.latLng(-(c.img[1] + 40), c.img[0] + 40) }); });
+  await page.waitForTimeout(200);
+  const c1 = JSON.stringify(await page.evaluate(() => window.__mn.S.controls[0].img));
+  const n = await page.evaluate(() => window.__mn.S.controls.length);
+  console.log('verrou: draggables', drag, '| clavier', kp, '| après Déplacer draggables', drag2, '| bougée', c0 !== c1, '| nb balises', n, '| toast', await page.textContent('#toast'));
+  // on remet en place
+  await page.evaluate((p) => { window.__mn.S.controls[0].img = JSON.parse(p); }, c0);
+}
 // plan
 await page.click('[data-tab=plan]');
 const t1 = Date.now();

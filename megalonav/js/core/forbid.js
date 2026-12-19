@@ -4,7 +4,7 @@ import { C } from './costs.js';
 import { fillPolygon, drawLine } from './raster.js';
 import { applyH, invWarp } from './homography.js';
 
-export const F_OFF = 0, F_ZONE = 1, F_ROUTE = 2;
+export const F_OFF = 0, F_ZONE = 1, F_ROUTE = 2, F_PATH = 3;
 
 export function rgbToHsv(r, g, b) {
   const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
@@ -404,7 +404,19 @@ export function crossRuns(rgba, w, h, mPerPx, opts = {}) {
  * auto : {labels, raw1, w, h, scale (px analyse par px photo), types: Uint8Array(id→type)} ou null
  * Hinv : local XY -> px photo ; manual : [{type, kind:'poly'|'line', xy:[[x,y]...]}]
  */
+// Petits chemins lus sur la photo : posés comme « sentier » seulement sur du terrain ordinaire
+// (jamais sur une clôture, une rivière, de l'eau, un bâtiment ni une route déjà connue).
+const PATH_OK = new Set([C.UNKNOWN, C.FOREST, C.SCRUB, C.MEADOW, C.FARMLAND, C.VINEYARD, C.PARK, C.BUILT]);
+function applyPaths(g, paths) {
+  if (!paths.length) return;
+  const mark = { ...g, cls: new Uint8Array(g.cls.length) };
+  for (const m of paths) if (m.xy.length >= 2) drawLine(mark, m.xy, 1, 3);
+  for (let i = 0; i < g.cls.length; i++) if (mark.cls[i] && PATH_OK.has(g.cls[i])) g.cls[i] = C.PATH;
+}
+
 export function applyForbidden(g, auto, Hinv, manual = [], W = null) {
+  applyPaths(g, manual.filter((m) => m.type === F_PATH));
+  manual = manual.filter((m) => m.type !== F_PATH);
   const before = g.cls.slice();
   if (auto && Hinv) {
     const { labels, raw1, w, h, scale, types } = auto;

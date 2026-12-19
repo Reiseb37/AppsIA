@@ -4,7 +4,8 @@ import { computeTransform, applyH, cssMatrix3d, fitWarp, fwdWarp, invWarp } from
 import { fetchOverpass } from './core/osm.js';
 import { DEFAULT_SETTINGS, CLASS_LABELS } from './core/costs.js';
 import { buildGPX, densify } from './core/gpx.js';
-import { detectForbidden, crossRuns, addRouteRuns, F_OFF, F_ZONE, F_ROUTE } from './core/forbid.js';
+import { detectForbidden, crossRuns, addRouteRuns, F_OFF, F_ZONE, F_ROUTE, F_PATH } from './core/forbid.js';
+import { dashedPaths } from './core/paths.js';
 import { autoFit, darkLinePoints, roadDistance } from './core/autofit.js';
 import { C } from './core/costs.js';
 import { idbGet, idbSet, loadState, saveState } from './store.js';
@@ -41,7 +42,7 @@ const S = Object.assign(
   loadState() || {}
 );
 S.settings = { ...DEFAULT_SETTINGS, ...S.settings };
-export const VERSION = 'v4.9';
+export const VERSION = 'v5.0';
 document.getElementById('appVer').textContent = VERSION;
 
 // ---------------------------------------------------------------- mise à jour de l'appli
@@ -625,6 +626,7 @@ photo.on('click', (e) => {
     if (tool === 'fzone' || tool === 'froute') addDraftPoint(p);
     else if (tool === 'fpass') { S.forbidManual.push({ id: 'p' + Date.now().toString(36), kind: 'pass', type: F_OFF, img: [p] }); save(); applyForbiddenNow(); refreshLayers(); toast('Passage ajouté : la route interdite se franchit ici'); }
     else if (tool === 'fedit') toggleForbidAt(p);
+    else if (moving) { moving.img = p; moving.sheet = SH(); moving = null; S.plan = null; save(); refreshLayers(); toast('Déplacée ✓ (verrouillée)'); }
     else addControlAt(p);
   }
 });
@@ -938,6 +940,12 @@ function addControlAt(img) {
 }
 // pavé numérique : un toucher sur la carte crée la balise, on tape son numéro, ✓, et on passe à la suivante
 let kpNew = false, kpScore = 1;
+let moving = null;
+function startMoving(o) {
+  moving = o;
+  refreshLayers();
+  toast('Fais glisser le symbole, ou touche son nouvel emplacement sur la photo', 5000);
+}
 function openEdit(c, isNew = false) {
   editing = c;
   kpNew = isNew;
@@ -974,6 +982,13 @@ $('#ctlOk').addEventListener('click', () => {
   }
   editing.score = kpScore;
   closeEdit();
+});
+$('#ctlMove').addEventListener('click', () => {
+  if (!editing || kpNew) return;
+  const c = editing;
+  editing = null;
+  $('#ctlEdit').classList.add('hidden');
+  startMoving(c);
 });
 $('#ctlDel').addEventListener('click', () => {
   if (!editing) return;
@@ -1025,21 +1040,27 @@ const finishIcon = L.divIcon({ className: '', html: '<div class="mk mk-finish"><
 
 function drawCtlImg() {
   drawForbidImg();
-  const draggable = currentTab === 'balises' && !tool.startsWith('f');
+  // balises verrouillées : seule celle choisie avec « ✥ Déplacer » peut bouger (pas de déplacement par erreur)
+  const canMove = (o) => currentTab === 'balises' && moving === o;
   // balises de cette feuille, et celles des autres feuilles projetées dessus (en pâle)
-  const moveTo = (c, m) => { c.img = llToImg(m.getLatLng()); c.sheet = SH(); S.plan = null; save(); refreshLayers(); };
+  const moveTo = (c, m) => { c.img = llToImg(m.getLatLng()); c.sheet = SH(); moving = null; S.plan = null; save(); refreshLayers(); toast('Déplacée ✓ (verrouillée)'); };
   for (const c of PC()) {
     const p = cImg(c);
     if (!p) continue;
-    const m = L.marker(imgToLL(p), { icon: ctlIcon(c, onSheet(c) ? '' : ' other'), draggable }).addTo(ctlImgLayer);
-    m.on('click', () => currentTab === 'balises' && openEdit(c));
+    const m = L.marker(imgToLL(p), { icon: ctlIcon(c, (onSheet(c) ? '' : ' other') + (moving === c ? ' moving' : '')), draggable: canMove(c) }).addTo(ctlImgLayer);
+    m.on('click', () => { if (currentTab === 'balises' && moving !== c && !tool.startsWith('f')) openEdit(c); });
     m.on('dragend', () => moveTo(c, m));
   }
   for (const [o, icon] of [[S.start, startIcon], [S.finish, finishIcon]]) {
     const p = cImg(o);
     if (!p) continue;
-    const m = L.marker(imgToLL(p), { icon, draggable, opacity: onSheet(o) ? 1 : 0.55 }).addTo(ctlImgLayer);
+    const m = L.marker(imgToLL(p), { icon, draggable: canMove(o), opacity: onSheet(o) ? 1 : 0.55 }).addTo(ctlImgLayer);
     m.on('dragend', () => moveTo(o, m));
+    m.on('click', () => {
+      if (currentTab !== 'balises' || moving === o || tool.startsWith('f')) return;
+      if (!window.confirm(`Déplacer ${o === S.start ? 'le départ' : 'l’arrivée'} ?`)) return;
+      startMoving(o);
+    });
   }
 }
 
@@ -1089,8 +1110,11 @@ function mPerPhotoPx() {
 
 $('#btnDetect').addEventListener('click', () => runDetect(false));
 // lancée toute seule à la première ouverture de l'onglet Balises une fois la carte calée
+// version de la lecture automatique : quand elle s'améliore, la photo déjà chargée est relue toute seule
+const DETECT_VER = 3;
 function autoDetect() {
-  if (!S.photo || !H || forbidAuto || runDetect.running) return;
+  if (!S.photo || !H || runDetect.running) return;
+  if (forbidAuto && S.detectVer === DETECT_VER) return;
   setTimeout(() => runDetect(true), 300);
 }
 async function runDetect(auto) {
@@ -1148,6 +1172,13 @@ async function runDetect(auto) {
           return hit / n < 0.6;
         });
       addRouteRuns(res.labels, res.raw1, res.comps, w, h, runs, mPerPx);
+      // petits chemins en tirets noirs (absents d'OpenStreetMap) : comptés comme sentiers
+      busy('Lecture des petits chemins en tirets…');
+      await new Promise((r) => setTimeout(r, 30));
+      const paths = dashedPaths(rgba2, w2, h2, m2);
+      S.forbidManual = S.forbidManual.filter((m) => !(m.type === F_PATH && m.auto));
+      for (const c of paths) S.forbidManual.push({ id: 'k' + Math.random().toString(36).slice(2, 8), kind: 'line', type: F_PATH, auto: true, img: c.pts.map((p) => [p[0] / sc2, p[1] / sc2]) });
+      runDetect.nPaths = paths.length; runDetect.kmPaths = paths.reduce((a, c) => a + c.lenM, 0) / 1000;
     } catch (e2) { console.warn('passe croix', e2); }
     // numéros de balises et petits textes violets près des postes : ignorés
     const ctlXY = S.controls.map(cImg).filter(Boolean).map((p) => [p[0] * scale, p[1] * scale]);
@@ -1157,13 +1188,14 @@ async function runDetect(auto) {
       if (near && c.sizeM < 150) c.type = c.auto = F_OFF;
     }
     forbidAuto = { labels: res.labels, raw1: res.raw1, w, h, scale };
+    S.detectVer = DETECT_VER;
     await idbSet('forbidAuto', forbidAuto);
     S.forbidComps = res.comps.filter((c) => c.type !== F_OFF || c.sizeM >= 60).map((c) => ({ id: c.id, type: c.type, auto: c.auto, cx: c.cx, cy: c.cy, sizeM: c.sizeM }));
     save();
     makeForbidOverlay();
     await applyForbiddenNow();
     const nz = S.forbidComps.filter((c) => c.type === F_ZONE).length, nr = S.forbidComps.filter((c) => c.type === F_ROUTE).length;
-    toast(`Interdits lus sur la photo : ${nz} zone(s) et ${nr} voie(s). Touche ✎ puis l’élément pour corriger une erreur.`, 7000);
+    toast(`Lu sur la photo : ${nz} zone(s), ${nr} voie(s) interdite(s)${runDetect.nPaths ? ` et ${runDetect.nPaths} petits chemins (${runDetect.kmPaths.toFixed(1)} km, en vert)` : ''}. Touche ✎ puis l’élément pour corriger une erreur.`, 8000);
   } catch (err) {
     toast('Erreur d’analyse : ' + err.message, 5000);
   } finally {
@@ -1205,7 +1237,7 @@ function drawForbidImg() {
     if (!want && photo.hasLayer(forbidOverlay)) photo.removeLayer(forbidOverlay);
   }
   if (currentTab !== 'balises') return;
-  const style = (t) => ({ color: t === F_ZONE ? '#ff0000' : t === F_ROUTE ? '#ff9800' : '#888', weight: t === F_ROUTE ? 5 : 3, fillOpacity: 0.3, dashArray: t === F_OFF ? '4 6' : null, interactive: false });
+  const style = (t) => ({ color: t === F_ZONE ? '#ff0000' : t === F_ROUTE ? '#ff9800' : t === F_PATH ? '#00d68f' : '#888', weight: t === F_ROUTE ? 5 : t === F_PATH ? 4 : 3, opacity: t === F_PATH ? 0.85 : 1, fillOpacity: 0.3, dashArray: t === F_OFF ? '4 6' : t === F_PATH ? '8 5' : null, interactive: false });
   for (const m of S.forbidManual) {
     const lls = m.img.map(imgToLL);
     if (m.kind === 'pass') {
