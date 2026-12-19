@@ -1,0 +1,15 @@
+import { chromium } from 'playwright-core';
+const b = await chromium.launch({ executablePath: '/opt/pw-browsers/chromium' });
+const p = await (await b.newContext({ viewport: { width: 412, height: 915 } })).newPage();
+const errors = []; p.on('pageerror', (e) => errors.push(e.message));
+p.on('dialog', (d) => d.accept());
+await p.goto('http://localhost:8080/'); await p.waitForTimeout(2000);
+await p.evaluate(() => { const S = window.__mn.S; S.controls = [1,2,3].map((i) => ({ id: 30 + i, score: 1, img: [100 * i, 100], sheet: 'a' })); });
+await p.click('nav [data-tab=balises]').catch(async () => { await p.evaluate(() => document.querySelector('[data-tab="balises"]').click()); });
+await p.waitForTimeout(300);
+await p.click('#btnCtlClear');
+const n1 = await p.evaluate(() => window.__mn.S.controls.length), t1 = await p.textContent('#btnCtlClear');
+await p.click('#btnCtlClear');
+const n2 = await p.evaluate(() => window.__mn.S.controls.length), t2 = await p.textContent('#btnCtlClear');
+console.log('après effacer', n1, t1, '| après rétablir', n2, t2, '| errors', errors);
+await b.close();

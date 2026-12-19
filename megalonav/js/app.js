@@ -41,7 +41,7 @@ const S = Object.assign(
   loadState() || {}
 );
 S.settings = { ...DEFAULT_SETTINGS, ...S.settings };
-export const VERSION = 'v4.6';
+export const VERSION = 'v4.7';
 document.getElementById('appVer').textContent = VERSION;
 
 // ---------------------------------------------------------------- mise à jour de l'appli
@@ -984,6 +984,29 @@ $('#ctlCancel').addEventListener('click', () => {
   if (!editing) return;
   if (kpNew) S.controls = S.controls.filter((c) => c !== editing);
   closeEdit();
+});
+// Effacer toutes les balises d'un coup (départ et arrivée gardés), avec rétablissement possible pendant 20 s.
+let ctlBackup = null, ctlBackupTimer = null;
+$('#btnCtlClear').addEventListener('click', () => {
+  const b = $('#btnCtlClear');
+  if (ctlBackup) {
+    S.controls = ctlBackup; ctlBackup = null; clearTimeout(ctlBackupTimer);
+    b.textContent = '🗑 Effacer toutes les balises';
+    S.plan = null; save(); refreshLayers();
+    return toast(`${S.controls.length} balises rétablies`);
+  }
+  if (!S.controls.length) return toast('Aucune balise à effacer');
+  if (!window.confirm(`Effacer les ${S.controls.length} balises ? Le départ et l'arrivée sont gardés.`)) return;
+  if (editing) closeEdit();
+  ctlBackup = S.controls;
+  S.controls = [];
+  S.plan = null;
+  if (S.race) { S.race.visited = []; S.race.target = null; }
+  currentLeg = null;
+  save(); refreshLayers();
+  b.textContent = '↩ Rétablir les balises';
+  toast('Balises effacées (↩ Rétablir pendant 20 s)', 4000);
+  ctlBackupTimer = setTimeout(() => { ctlBackup = null; b.textContent = '🗑 Effacer toutes les balises'; }, 20000);
 });
 // clavier physique (ordinateur)
 document.addEventListener('keydown', (e) => {
