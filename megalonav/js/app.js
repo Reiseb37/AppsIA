@@ -4,7 +4,7 @@ import { computeTransform, applyH, cssMatrix3d, fitWarp, fwdWarp, invWarp } from
 import { fetchOverpass } from './core/osm.js';
 import { DEFAULT_SETTINGS, CLASS_LABELS } from './core/costs.js';
 import { buildGPX, densify } from './core/gpx.js';
-import { detectForbidden, F_OFF, F_ZONE, F_ROUTE } from './core/forbid.js';
+import { detectForbidden, crossRuns, addRouteRuns, F_OFF, F_ZONE, F_ROUTE } from './core/forbid.js';
 import { autoFit, darkLinePoints, roadDistance } from './core/autofit.js';
 import { C } from './core/costs.js';
 import { idbGet, idbSet, loadState, saveState } from './store.js';
@@ -41,7 +41,7 @@ const S = Object.assign(
   loadState() || {}
 );
 S.settings = { ...DEFAULT_SETTINGS, ...S.settings };
-export const VERSION = 'v4.8';
+export const VERSION = 'v4.9';
 document.getElementById('appVer').textContent = VERSION;
 
 // ---------------------------------------------------------------- mise à jour de l'appli
@@ -1116,6 +1116,39 @@ async function runDetect(auto) {
       ...[S.start, S.finish].map(cImg).filter(Boolean).map((p) => ({ x: p[0] * scale, y: p[1] * scale, rM: 55 })),
     ];
     const res = detectForbidden(rgba, w, h, { mPerPx, exclude });
+    // 2e passe plus fine pour les croix ×××× (voies interdites), même sur fond vert ou jaune
+    try {
+      busy('Recherche des croix des voies interdites…');
+      await new Promise((r) => setTimeout(r, 30));
+      const AW2 = Math.min(2400, S.photo.w), sc2 = AW2 / S.photo.w;
+      const w2 = AW2, h2 = Math.round(S.photo.h * sc2);
+      const cv2 = document.createElement('canvas');
+      cv2.width = w2; cv2.height = h2;
+      const ctx2 = cv2.getContext('2d', { willReadFrequently: true });
+      ctx2.drawImage(bmp, 0, 0, w2, h2);
+      const rgba2 = ctx2.getImageData(0, 0, w2, h2).data;
+      const m2 = mPerPhotoPx() / sc2;
+      const ex2 = exclude.map((e) => ({ x: (e.x / scale) * sc2, y: (e.y / scale) * sc2, rM: e.rM }));
+      const k = w / w2;
+      const tp = new Uint8Array(res.comps.length + 2);
+      for (const c of res.comps) tp[c.id] = c.type;
+      const isRoute = (x, y) => {
+        for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) {
+          const xx = Math.round(x) + dx, yy = Math.round(y) + dy;
+          if (xx >= 0 && yy >= 0 && xx < w && yy < h && res.raw1[yy * w + xx] && tp[res.labels[yy * w + xx]] === F_ROUTE) return true;
+        }
+        return false;
+      };
+      const runs = crossRuns(rgba2, w2, h2, m2, { exclude: ex2 })
+        .map((r) => ({ a: [r.a[0] * k, r.a[1] * k], b: [r.b[0] * k, r.b[1] * k] }))
+        .filter((r) => {
+          // déjà trouvée par la 1re passe ?
+          let n = 0, hit = 0;
+          for (let t = 0; t <= 1; t += 0.05) { n++; if (isRoute(r.a[0] + (r.b[0] - r.a[0]) * t, r.a[1] + (r.b[1] - r.a[1]) * t)) hit++; }
+          return hit / n < 0.6;
+        });
+      addRouteRuns(res.labels, res.raw1, res.comps, w, h, runs, mPerPx);
+    } catch (e2) { console.warn('passe croix', e2); }
     // numéros de balises et petits textes violets près des postes : ignorés
     const ctlXY = S.controls.map(cImg).filter(Boolean).map((p) => [p[0] * scale, p[1] * scale]);
     for (const c of res.comps) {

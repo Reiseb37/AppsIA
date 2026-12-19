@@ -156,16 +156,16 @@ export function detectForbidden(rgba, w, h, opts = {}) {
  * puis on trace un trait continu de la première à la dernière croix pour que l'itinéraire ne puisse pas
  * « suivre » la voie en passant entre les croix.
  */
-export function chainRoutes(labels, raw1, comps, w, h, mPerPx) {
+export function chainRoutes(labels, raw1, comps, w, h, mPerPx, o = {}) {
   const byId = new Map(comps.map((c) => [c.id, c]));
   const cand = new Set();
   for (const c of comps) {
     if (c.border || c.hatch > 0.3) continue;
-    if (c.type === F_ROUTE || (c.sizeM >= 15 && c.sizeM <= 170 && c.thickM < 50)) cand.add(c.id);
+    if (c.type === F_ROUTE || (c.sizeM >= (o.minSize ?? 15) && c.sizeM <= 170 && c.thickM < 50)) cand.add(c.id);
   }
   if (!cand.size) return [];
   // points échantillonnés tous les ~8 m
-  const step = Math.max(1, Math.round(8 / mPerPx));
+  const step = Math.max(1, Math.round((o.stepM ?? 8) / mPerPx));
   const pts = [];
   for (let y = 0; y < h; y += step) for (let x = 0; x < w; x += step) {
     const id = labels[y * w + x];
@@ -179,7 +179,7 @@ export function chainRoutes(labels, raw1, comps, w, h, mPerPx) {
   const used = new Uint8Array(pts.length);
   const gapPx = 110 / mPerPx, minLenPx = 350 / mPerPx;
   const runs = [];
-  for (let iter = 0; iter < 40; iter++) {
+  for (let iter = 0; iter < (o.iters ?? 40); iter++) {
     const acc = new Uint16Array(NT * NR);
     for (let i = 0; i < pts.length; i++) {
       if (used[i]) continue;
@@ -234,7 +234,7 @@ export function chainRoutes(labels, raw1, comps, w, h, mPerPx) {
       for (let k = a; k <= b; k++) used[on[k][1]] = 1;
       a = b + 1;
     }
-    if (!found && best < 20) break;
+    if (!found && best < (o.stopBest ?? 20)) break;
   }
   // doublons (même voie trouvée deux fois) et blocs de texte (lignes parallèles espacées de 30 à 100 m)
   const geom = (r) => {
@@ -284,6 +284,119 @@ export function chainRoutes(labels, raw1, comps, w, h, mPerPx) {
     comps.push({ id, area: n, raw: n, cx: (r.a[0] + r.b[0]) / 2, cy: (r.a[1] + r.b[1]) / 2, bbox: [Math.min(r.a[0], r.b[0]), Math.min(r.a[1], r.b[1]), Math.max(r.a[0], r.b[0]), Math.max(r.a[1], r.b[1])], sizeM: lenM, thickM: 3, type: F_ROUTE, auto: F_ROUTE, chain: true });
   }
   return runs;
+}
+
+/**
+ * Une voie interdite (ISOM 711) est toujours dessinée PAR-DESSUS une route ou un chemin : on vérifie qu'un trait
+ * sombre continu (route noire/brune, chemin) court sous l'alignement de croix. Élimine textes, légende, hachures.
+ * Renvoie la part (0..1) de l'alignement posée sur un trait.
+ */
+export function onTrackScore(rgba, w, h, run, mPerPx) {
+  const lum = (x, y) => {
+    x = Math.round(x); y = Math.round(y);
+    if (x < 0 || y < 0 || x >= w || y >= h) return 255;
+    const i = 4 * (y * w + x);
+    return 0.3 * rgba[i] + 0.59 * rgba[i + 1] + 0.11 * rgba[i + 2];
+  };
+  const dx = run.b[0] - run.a[0], dy = run.b[1] - run.a[1], L = Math.hypot(dx, dy) || 1;
+  const ux = dx / L, uy = dy / L, nx = -uy, ny = ux;
+  const side = 12 / mPerPx, near = Math.max(1, Math.round(2 / mPerPx));
+  let n = 0, ok = 0;
+  for (let t = 0; t <= L; t += Math.max(1, 3 / mPerPx)) {
+    const x = run.a[0] + ux * t, y = run.a[1] + uy * t;
+    let c = 255;
+    for (let k = -near; k <= near; k++) c = Math.min(c, lum(x + nx * k, y + ny * k));
+    const sd = Math.max(lum(x + nx * side, y + ny * side), lum(x - nx * side, y - ny * side));
+    n++;
+    if (c < sd - 30) ok++;
+  }
+  return n ? ok / n : 0;
+}
+
+/** Ajoute des voies interdites (segments a→b en px d'analyse) comme éléments « route » continus. */
+export function addRouteRuns(labels, raw1, comps, w, h, runs, mPerPx) {
+  const byId = new Map(comps.map((c) => [c.id, c]));
+  let added = 0;
+  for (const r of runs) {
+    const id = comps.length + 1;
+    if (id >= 65535) break;
+    const n = Math.ceil(Math.hypot(r.b[0] - r.a[0], r.b[1] - r.a[1]));
+    if (!n) continue;
+    for (let k = 0; k <= n; k++) {
+      const x = Math.round(r.a[0] + ((r.b[0] - r.a[0]) * k) / n), y = Math.round(r.a[1] + ((r.b[1] - r.a[1]) * k) / n);
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const xx = x + dx, yy = y + dy;
+        if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue;
+        const j = yy * w + xx;
+        const old = byId.get(labels[j]);
+        if (!old || old.type !== F_ZONE) labels[j] = id;
+        raw1[j] = 1;
+      }
+    }
+    const lenM = Math.round(n * mPerPx);
+    comps.push({ id, area: n, raw: n, cx: (r.a[0] + r.b[0]) / 2, cy: (r.a[1] + r.b[1]) / 2, bbox: [Math.min(r.a[0], r.b[0]), Math.min(r.a[1], r.b[1]), Math.max(r.a[0], r.b[0]), Math.max(r.a[1], r.b[1])], sizeM: lenM, thickM: 3, type: F_ROUTE, auto: F_ROUTE, chain: true, cross: true });
+    added++;
+  }
+  return added;
+}
+
+/**
+ * Deuxième passe, plus fine, dédiée aux croix ×××× des voies interdites : image plus grande, encre violette lue
+ * même sur fond vert ou jaune, petites croix acceptées, puis contrôle « posée sur une route ou un chemin ».
+ * Renvoie des segments en px de cette image : [{a, b, lenM, n, onTrack}].
+ */
+export function crossRuns(rgba, w, h, mPerPx, opts = {}) {
+  const ink = purpleInkMask(rgba, w, h, mPerPx, opts.inkThr ?? 0.06);
+  const mg = magentaMask(rgba, w, h);
+  for (let i = 0; i < w * h; i++) if (mg[i]) ink[i] = 1;
+  for (const e of opts.exclude || []) {
+    const r = e.rM / mPerPx;
+    for (let y = Math.max(0, Math.floor(e.y - r)); y <= Math.min(h - 1, Math.ceil(e.y + r)); y++)
+      for (let x = Math.max(0, Math.floor(e.x - r)); x <= Math.min(w - 1, Math.ceil(e.x + r)); x++)
+        if ((x - e.x) ** 2 + (y - e.y) ** 2 <= r * r) ink[y * w + x] = 0;
+  }
+  const raw1 = dilate(ink, w, h, 1);
+  const { labels, comps } = components(raw1, w, h, ink);
+  const bx = w * 0.025, by = h * 0.025;
+  for (const c of comps) {
+    const bw = (c.bbox[2] - c.bbox[0] + 1) * mPerPx, bh = (c.bbox[3] - c.bbox[1] + 1) * mPerPx;
+    c.sizeM = Math.round(Math.hypot(bw, bh));
+    c.thickM = Math.round((c.area * mPerPx * mPerPx) / Math.max(1, Math.hypot(bw, bh)));
+    c.border = c.bbox[0] < bx || c.bbox[1] < by || c.bbox[2] > w - 1 - bx || c.bbox[3] > h - 1 - by;
+    c.type = c.auto = F_OFF; c.hatch = 0;
+    // une croix fait ~10 à 25 m : les grands éléments (textes, cercles, quadrillage) ne sont pas des croix
+    if (c.sizeM > 45) c.border = true;
+  }
+  const runs = chainRoutes(labels, raw1, comps, w, h, mPerPx, { minSize: 7, stepM: 4, iters: 80, stopBest: 12 });
+  // densité d'encre de part et d'autre : des croix sur une route sont isolées ; dans un quadrillage
+  // ou un texte, il y a de l'encre partout autour
+  // profil d'encre en travers de l'alignement : une croix déborde de ±4-8 m de part et d'autre de l'axe,
+  // un simple trait (ligne du nord magnétique) non ; un bord de quadrillage a de l'encre d'un seul côté
+  const profile = (r) => {
+    const dx = r.b[0] - r.a[0], dy = r.b[1] - r.a[1], L = Math.hypot(dx, dy) || 1;
+    const ux = dx / L, uy = dy / L, nx = -uy, ny = ux;
+    const b = { core: 0, coreN: 0, arm: 0, armN: 0, s1: 0, s1N: 0, s2: 0, s2N: 0 };
+    const st = Math.max(0.5, 1 / mPerPx);
+    for (let t = 0; t <= L; t += st) for (let o = -40 / mPerPx; o <= 40 / mPerPx; o += st) {
+      const x = Math.round(r.a[0] + ux * t + nx * o), y = Math.round(r.a[1] + uy * t + ny * o);
+      if (x < 0 || y < 0 || x >= w || y >= h) continue;
+      const v = ink[y * w + x], ao = Math.abs(o) * mPerPx;
+      if (ao <= 2) { b.core += v; b.coreN++; } else if (ao >= 3.5 && ao <= 8) { b.arm += v; b.armN++; } else if (ao >= 15) { if (o < 0) { b.s1 += v; b.s1N++; } else { b.s2 += v; b.s2N++; } }
+    }
+    const axis = (b.core + b.arm) / Math.max(1, b.coreN + b.armN);
+    return {
+      side: axis ? Math.max(b.s1 / Math.max(1, b.s1N), b.s2 / Math.max(1, b.s2N)) / axis : 9,
+      arms: b.core ? (b.arm / Math.max(1, b.armN)) / (b.core / Math.max(1, b.coreN)) : 0,
+    };
+  };
+  const out = [];
+  for (const r of runs) {
+    r.onTrack = onTrackScore(rgba, w, h, r, mPerPx);
+    Object.assign(r, profile(r));
+    if (r.onTrack >= (opts.minTrack ?? 0.5) && r.side <= (opts.maxSide ?? 0.25) && r.arms >= (opts.minArms ?? 0.25)) out.push({ a: r.a, b: r.b, lenM: r.lenM, n: r.n, onTrack: r.onTrack, side: r.side, arms: r.arms });
+  }
+  if (opts.debug) opts.debug.push(...runs);
+  return out;
 }
 
 /**
