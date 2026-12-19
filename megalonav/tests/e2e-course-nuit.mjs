@@ -59,6 +59,18 @@ await page.click('#btnPlan');
 await page.waitForFunction(() => window.__mn.S.plan && window.__mn.S.plan.legs, null, { timeout: 120000 });
 await page.waitForFunction(() => document.querySelector('#busy').classList.contains('hidden'), null, { timeout: 120000 });
 console.log('plan', Date.now() - t1, 'ms :', await page.textContent('#planInfo'));
+{
+  const o1 = await page.evaluate(() => window.__mn.S.plan.order.join(','));
+  const arrows = await page.evaluate(() => document.querySelectorAll('.dirArrow').length);
+  const big = await page.evaluate(() => document.querySelectorAll('.dirArrow.big').length);
+  await page.screenshot({ path: '/tmp/e2e/arrows.png' });
+  await page.click('#btnReverse'); await page.waitForTimeout(500);
+  await page.waitForFunction(() => document.querySelector('#busy').classList.contains('hidden'), null, { timeout: 120000 });
+  const o2 = await page.evaluate(() => window.__mn.S.plan.order.slice().reverse().join(','));
+  console.log('inverse ok', o1 === o2, '| flèches', arrows, 'dont départ', big, '| toast', await page.textContent('#toast'), '| version visible', await page.isVisible('#appVer'), await page.textContent('#appVer'));
+  await page.click('#btnReverse'); await page.waitForTimeout(500);
+  await page.waitForFunction(() => document.querySelector('#busy').classList.contains('hidden'), null, { timeout: 120000 });
+}
 await page.screenshot({ path: '/tmp/e2e/shot-4-plan.png' });
 {
   const [lat0, lon0] = pairs.origin, Z = pairs.zone;

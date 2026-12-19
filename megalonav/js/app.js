@@ -41,7 +41,7 @@ const S = Object.assign(
   loadState() || {}
 );
 S.settings = { ...DEFAULT_SETTINGS, ...S.settings };
-export const VERSION = 'v4.7';
+export const VERSION = 'v4.8';
 document.getElementById('appVer').textContent = VERSION;
 
 // ---------------------------------------------------------------- mise à jour de l'appli
@@ -1483,10 +1483,55 @@ $('#btnPlan').addEventListener('click', async () => {
   }
 });
 
+// Même circuit, parcouru dans l'autre sens (mêmes balises, ordre inversé, temps et tracés recalculés).
+$('#btnReverse').addEventListener('click', async () => {
+  const P = S.plan;
+  if (!P || !P.order || P.order.length < 2) return toast('Calcule d’abord un circuit');
+  try {
+    const idx = (id) => P.nodes.indexOf(id);
+    const seqT = (ord) => { const q = [0, ...ord.map(idx), 1]; let t = 0; for (let k = 1; k < q.length; k++) t += P.T[q[k - 1]][q[k]]; return t; };
+    const order = P.order.slice().reverse();
+    const extra = (P.time || 0) - seqT(P.order); // temps aux balises, inchangé
+    const time = seqT(order) + extra;
+    busy('Inversion du sens…');
+    const legs = await routeLegs(order);
+    S.plan = { ...P, order, time, legs };
+    S.race.visited = []; S.race.track = []; S.race.target = order[0] || null;
+    currentLeg = null;
+    save(); refreshLayers();
+    const dt = Math.round(time - (P.time || 0));
+    toast(`Sens inversé : ${fmtMin(time)} (${dt >= 0 ? '+' : ''}${dt} min). Exporte le nouveau GPX.`, 5000);
+  } catch (err) {
+    toast('Erreur : ' + err.message, 5000);
+  } finally {
+    busy(null);
+  }
+});
+
+// Flèches de sens sur le circuit : une tous les ~300 m, et une grosse flèche verte au départ.
+function addArrows(pts, first) {
+  if (!pts || pts.length < 2) return;
+  const d = (a, b) => Math.hypot((b[0] - a[0]) * 111320, (b[1] - a[1]) * 111320 * Math.cos((a[0] * Math.PI) / 180));
+  const ang = (a, b) => (Math.atan2(-(b[0] - a[0]), (b[1] - a[1]) * Math.cos((a[0] * Math.PI) / 180)) * 180) / Math.PI;
+  const put = (p, deg, big) => L.marker(p, { interactive: false, keyboard: false, icon: L.divIcon({ className: 'dirArrow' + (big ? ' big' : ''), html: `<div style="transform:rotate(${deg.toFixed(0)}deg)">➤</div>`, iconSize: big ? [30, 30] : [18, 18], iconAnchor: big ? [15, 15] : [9, 9] }) }).addTo(planLayer);
+  let acc = 0, next = first ? 60 : 150;
+  for (let k = 1; k < pts.length; k++) {
+    const seg = d(pts[k - 1], pts[k]);
+    while (seg > 0 && acc + seg >= next) {
+      const t = (next - acc) / seg;
+      const p = [pts[k - 1][0] + (pts[k][0] - pts[k - 1][0]) * t, pts[k - 1][1] + (pts[k][1] - pts[k - 1][1]) * t];
+      put(p, ang(pts[k - 1], pts[k]), first && next === 60);
+      next += 300;
+    }
+    acc += seg;
+  }
+}
+
 function drawPlan() {
   if (!S.plan || !S.plan.legs) return;
   S.plan.legs.forEach((l, i) => {
     L.polyline(l.pts, { color: '#f0883e', weight: currentTab === 'course' ? 3 : 4, opacity: 0.85, dashArray: currentTab === 'course' ? '6 6' : null, interactive: false }).addTo(planLayer);
+    addArrows(l.pts, i === 0);
     if (currentTab === 'plan' && l.pts.length > 1) {
       const mid = l.pts[Math.floor(l.pts.length / 2)];
       L.marker(mid, { icon: L.divIcon({ className: '', html: `<div style="color:#f0883e;font-weight:700;text-shadow:0 0 3px #000">${i + 1}</div>`, iconSize: [16, 16] }), interactive: false }).addTo(planLayer);

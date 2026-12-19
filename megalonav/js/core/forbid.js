@@ -29,6 +29,20 @@ export function magentaMask(rgba, w, h) {
   return m;
 }
 
+// Encre violette relative au fond local (« transmittance ») : l'encre violette absorbe le vert,
+// même imprimée sur du vert ou du jaune où sa teinte ne ressort plus. Le noir et le brun ne réagissent pas.
+export function purpleInkMask(rgba, w, h, mPerPx = 3, thr = 0.08) {
+  const N = w * h, r = Math.max(2, Math.round(12 / mPerPx));
+  const ch = [0, 1, 2].map((c) => { const a = new Float32Array(N); for (let i = 0; i < N; i++) a[i] = rgba[4 * i + c] + 1; return a; });
+  const bg = ch.map((a) => boxMean(maxFilter(a, w, h, r), w, h, r));
+  const m = new Uint8Array(N);
+  for (let i = 0; i < N; i++) {
+    const tr = Math.min(1.2, ch[0][i] / bg[0][i]), tg = Math.min(1.2, ch[1][i] / bg[1][i]), tb = Math.min(1.2, ch[2][i] / bg[2][i]);
+    if (Math.min(tr, tb) - tg > thr && tg < 0.9) m[i] = 1;
+  }
+  return m;
+}
+
 // Dilatation carrée de rayon r (deux passes séparables).
 export function dilate(mask, w, h, r) {
   if (r <= 0) return mask.slice();
