@@ -1,6 +1,7 @@
 // Service worker : appli hors ligne + cache des tuiles de carte.
-const SHELL = 'shell-v42';
+const SHELL = 'shell-v43';
 const TILES = 'tiles-v1';
+const OCR = 'ocr-v1'; // lecteur de texte (≈ 8 Mo), gardé d'une version à l'autre
 const FILES = [
   './', 'index.html', 'css/app.css', 'css/ui.css', 'manifest.webmanifest',
   'js/app.js', 'js/worker.js', 'js/store.js',
@@ -15,7 +16,7 @@ self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(SHELL).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', (e) => {
-  e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== SHELL && k !== TILES).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
+  e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== SHELL && k !== TILES && k !== OCR).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
 });
 
 self.addEventListener('fetch', (e) => {
@@ -29,6 +30,16 @@ self.addEventListener('fetch', (e) => {
       if (hit) return hit;
       const r = await fetch(e.request);
       if (r.ok) c.put(e.request.url, r.clone());
+      return r;
+    }));
+    return;
+  }
+  if (url.origin === self.location.origin && url.pathname.includes('/vendor/tesseract/')) {
+    e.respondWith(caches.open(OCR).then(async (c) => {
+      const hit = await c.match(e.request, { ignoreSearch: true });
+      if (hit) return hit;
+      const r = await fetch(e.request);
+      if (r.ok) c.put(e.request, r.clone());
       return r;
     }));
     return;

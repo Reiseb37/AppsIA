@@ -42,7 +42,7 @@ const S = Object.assign(
   loadState() || {}
 );
 S.settings = { ...DEFAULT_SETTINGS, ...S.settings };
-export const VERSION = 'v5.3';
+export const VERSION = 'v5.4';
 document.getElementById('appVer').textContent = VERSION;
 
 // ---------------------------------------------------------------- mise à jour de l'appli
@@ -626,6 +626,11 @@ photo.on('click', (e) => {
     if (tool === 'fzone' || tool === 'froute') addDraftPoint(p);
     else if (tool === 'fpass') { S.forbidManual.push({ id: 'p' + Date.now().toString(36), kind: 'pass', type: F_OFF, img: [p] }); save(); applyForbiddenNow(); refreshLayers(); toast('Passage ajouté : la route interdite se franchit ici'); }
     else if (tool === 'fedit') toggleForbidAt(p);
+    else if (clueCrop) {
+      clueCrop.push(p);
+      if (clueCrop.length === 1) toast('Maintenant le coin opposé de la liste', 5000);
+      else { const [a, b] = clueCrop; clueCrop = null; ocrClues(a, b); }
+    }
     else if (moving) { moving.img = p; moving.sheet = SH(); moving = null; S.plan = null; save(); refreshLayers(); toast('Déplacée ✓ (verrouillée)'); }
     else addControlAt(p);
   }
@@ -1021,6 +1026,112 @@ $('#btnCluesPaste').addEventListener('click', async () => {
   catch { toast('Collage bloqué : appuie longuement dans la case puis « Coller »', 4000); }
 });
 showClues();
+
+// Lecture de la liste des indices sur la photo (Tesseract, hors ligne une fois chargé)
+let clueCrop = null; // points touchés (px photo)
+function loadTesseract() {
+  if (window.Tesseract) return Promise.resolve(window.Tesseract);
+  return new Promise((res, rej) => {
+    const sc = document.createElement('script');
+    sc.src = 'vendor/tesseract/tesseract.min.js';
+    sc.onload = () => res(window.Tesseract);
+    sc.onerror = () => rej(new Error('lecteur de texte introuvable (réseau ?)'));
+    document.head.appendChild(sc);
+  });
+}
+function cluesFromWords(words, known = []) {
+  const ws = words.filter((w) => w.text && w.text.trim()).map((w) => ({ t: w.text.trim(), x: w.bbox.x0, y: (w.bbox.y0 + w.bbox.y1) / 2, h: w.bbox.y1 - w.bbox.y0 }));
+  if (!ws.length) return {};
+  const hs = ws.map((w) => w.h).sort((a, b) => a - b), mh = hs[hs.length >> 1] || 10;
+  ws.sort((a, b) => a.y - b.y);
+  const lines = [];
+  for (const w of ws) {
+    const L = lines.find((l) => Math.abs(l.y - w.y) < 0.6 * mh);
+    if (L) { L.ws.push(w); L.y = (L.y * (L.ws.length - 1) + w.y) / L.ws.length; } else lines.push({ y: w.y, ws: [w] });
+  }
+  const knownSet = new Set(known.map(Number));
+  const fixNum = (s) => {
+    const n = +s;
+    if (!knownSet.size || knownSet.has(n)) return n;
+    let best = null, bd = 9;
+    for (const k of knownSet) {
+      const a = String(k), b = String(s);
+      let d;
+      if (a.length === b.length) { d = 0; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) d++; }
+      else if (a.length === b.length + 1 && (a.endsWith(b) || a.startsWith(b))) d = 1;
+      else continue;
+      if (d < bd) { bd = d; best = k; }
+    }
+    return bd <= 1 ? best : null;
+  };
+  const out = {};
+  for (const L of lines) {
+    L.ws.sort((a, b) => a.x - b.x);
+    let cur = null;
+    for (const w of L.ws) {
+      const m = w.t.match(/^(\d{2,3})\s*[:;.]?$/);
+      if (m) { const n = fixNum(m[1]); cur = n ? { n, words: [] } : null; if (cur) out[n] = cur; continue; }
+      if (!cur) continue;
+      const t = w.t.replace(/^[:;.,\-–]+|[:;.,]+$/g, '');
+      if (t && /[A-Za-zÀ-ÿ]/.test(t)) cur.words.push(t);
+    }
+  }
+  const res = {};
+  for (const [n, c] of Object.entries(out)) if (c.words.length) res[n] = c.words.join(' ').slice(0, 40);
+  return res;
+}
+async function ocrClues(a, b) {
+  busy('Lecture de la liste des indices… (la 1re fois : chargement du lecteur, réseau conseillé)');
+  try {
+    const T = await loadTesseract();
+    const bmp = await createImageBitmap(await idbGet('photo'));
+    const fx = bmp.width / S.photo.w;
+    const x0 = Math.max(0, Math.min(a[0], b[0]) * fx), y0 = Math.max(0, Math.min(a[1], b[1]) * fx);
+    const cw = Math.min(bmp.width - x0, Math.abs(a[0] - b[0]) * fx), ch = Math.min(bmp.height - y0, Math.abs(a[1] - b[1]) * fx);
+    if (cw < 40 || ch < 40) throw new Error('cadre trop petit');
+    const k = Math.min(2.5, 2000 / Math.max(cw, ch));
+    const make = (rot) => {
+      const w = Math.round(cw * k), h = Math.round(ch * k);
+      const cv = document.createElement('canvas');
+      const sw = rot % 180 ? h : w, sh = rot % 180 ? w : h;
+      cv.width = sw; cv.height = sh;
+      const ctx = cv.getContext('2d');
+      ctx.filter = 'grayscale(1) contrast(1.6)';
+      ctx.translate(sw / 2, sh / 2); ctx.rotate((rot * Math.PI) / 180);
+      ctx.drawImage(bmp, x0, y0, cw, ch, -w / 2, -h / 2, w, h);
+      return cv;
+    };
+    const worker = await T.createWorker('fra', 1, { workerPath: new URL('vendor/tesseract/worker.min.js', location.href).href, corePath: new URL('vendor/tesseract/', location.href).href, langPath: new URL('vendor/tesseract/lang', location.href).href, gzip: true });
+    await worker.setParameters({ tessedit_pageseg_mode: '11' });
+    const known = S.controls.map((c) => c.num);
+    let best = {}, bestN = -1;
+    for (const rot of [0, 270, 90, 180]) {
+      busy(`Lecture de la liste des indices… (sens ${rot}°)`);
+      const { data } = await worker.recognize(make(rot));
+      const r = cluesFromWords(data.words || [], known);
+      const n = Object.keys(r).length;
+      if (n > bestN) { best = r; bestN = n; }
+      if (known.length && n >= Math.max(3, known.length * 0.6)) break;
+    }
+    await worker.terminate();
+    if (!bestN || bestN < 1) throw new Error('aucune ligne « numéro : indice » trouvée');
+    const merged = { ...parseClues($('#cluesText').value), ...best };
+    $('#cluesText').value = Object.entries(merged).sort((p, q) => +p[0] - +q[0]).map(([n, c]) => `${n} : ${c}`).join('\n');
+    $('#cluesBox').open = true;
+    const miss = known.filter((n) => !merged[n]);
+    toast(`${bestN} indices lus ✓ Vérifie la liste puis ✓ Enregistrer${miss.length ? ` (manquent : ${miss.slice(0, 8).join(', ')}${miss.length > 8 ? '…' : ''})` : ''}`, 8000);
+  } catch (e) {
+    toast('Lecture impossible : ' + e.message + '. Tu peux coller ou taper la liste.', 6000);
+  } finally {
+    busy(null);
+  }
+}
+$('#btnCluesOcr').addEventListener('click', () => {
+  if (!S.photo) return toast('Prends d’abord la photo du plan');
+  if (currentTab !== 'balises') showTab('balises');
+  clueCrop = [];
+  toast('Touche un coin de la liste des balises sur la photo, puis le coin opposé', 6000);
+});
 $('#chkVeg').checked = localStorage.getItem('megalonav_veg') !== '0';
 $('#chkVeg').addEventListener('change', (e) => { localStorage.setItem('megalonav_veg', e.target.checked ? '1' : '0'); toast('Touche 🔍 Relire pour appliquer', 3000); });
 $('#chkPaths').checked = localStorage.getItem('megalonav_paths') === '1';
@@ -2078,6 +2189,12 @@ $('#btnZonePreset').addEventListener('click', async () => {
   $('#btnTiles').click();
   await new Promise((r) => setTimeout(r, 300));
   await idleBusy();
+  // lecteur de texte des indices, pour s'en servir sans réseau
+  try {
+    busy('Préparation du lecteur d’indices (8 Mo)…');
+    const core = typeof WebAssembly === 'object' ? ['tesseract-core-simd-lstm.wasm.js', 'tesseract-core-lstm.wasm.js'] : [];
+    await Promise.all(['tesseract.min.js', 'worker.min.js', 'lang/fra.traineddata.gz', ...core].map((f) => fetch('vendor/tesseract/' + f).then((r) => r.blob())));
+  } catch { /* hors ligne */ } finally { busy(null); }
   checkReady2();
 });
 async function checkReady2() {
@@ -2661,4 +2778,4 @@ document.addEventListener('visibilitychange', () => {
 })();
 
 // Exposé pour les tests automatiques
-window.__mn = { S, geo, photo, get forbidAuto() { return forbidAuto; }, get H() { return H; }, get gridInfo() { return gridInfo; }, get gps() { return gps; }, simAt: (a, b) => setSimPos(a, b, false), imgToGeo, call, CLASS_LABELS };
+window.__mn = { S, geo, photo, get forbidAuto() { return forbidAuto; }, get H() { return H; }, get gridInfo() { return gridInfo; }, get gps() { return gps; }, simAt: (a, b) => setSimPos(a, b, false), imgToGeo, call, CLASS_LABELS, ocrClues, idbSet };
