@@ -42,7 +42,7 @@ const S = Object.assign(
   loadState() || {}
 );
 S.settings = { ...DEFAULT_SETTINGS, ...S.settings };
-export const VERSION = 'v5.0';
+export const VERSION = 'v5.2';
 document.getElementById('appVer').textContent = VERSION;
 
 // ---------------------------------------------------------------- mise à jour de l'appli
@@ -953,6 +953,11 @@ function openEdit(c, isNew = false) {
   $('#ctlEdit').classList.remove('hidden');
   $('#ctlNum').value = isNew ? '' : String(c.num);
   kpShowScore();
+  kpClue();
+}
+function kpClue() {
+  const n = +$('#ctlNum').value;
+  $('#kpClue').textContent = n && clueOf(n) ? `Indice : ${clueOf(n)}` : '';
 }
 function kpShowScore() {
   $('#kpS1').classList.toggle('sel', kpScore === 1);
@@ -969,6 +974,7 @@ $$('#ctlEdit [data-k]').forEach((b) => b.addEventListener('click', () => {
   const f = $('#ctlNum');
   if (b.dataset.k === 'back') f.value = f.value.slice(0, -1);
   else if (f.value.length < 3) f.value += b.dataset.k;
+  kpClue();
 }));
 $('#kpS1').addEventListener('click', () => { kpScore = 1; kpShowScore(); });
 $('#kpS5').addEventListener('click', () => { kpScore = 5; kpShowScore(); });
@@ -983,6 +989,44 @@ $('#ctlOk').addEventListener('click', () => {
   editing.score = kpScore;
   closeEdit();
 });
+// ---------------------------------------------------------------- INDICES DES BALISES (« 189 : Rocher »)
+function parseClues(text) {
+  const out = {};
+  const t = String(text || '').replace(/\r/g, '\n');
+  const re = /(?:^|[\s,;])(\d{2,3})\s*[:.\-–—)]?\s*([^\d\n]*[^\d\s,;:.\-–—][^\d\n]*?)(?=\s*(?:[,;]\s*)?\d{2,3}\s*[:.\-–—)]?\s*[A-Za-zÀ-ÿ]|\n|$)/g;
+  let m;
+  while ((m = re.exec(t))) {
+    const clue = m[2].replace(/\s+/g, ' ').replace(/^[\s:.\-–—]+|[\s,;:.\-–—]+$/g, '').trim();
+    if (clue && clue.length <= 40) out[+m[1]] = clue;
+  }
+  return out;
+}
+const clueOf = (num) => (S.clues && S.clues[num]) || '';
+function showClues() {
+  const n = Object.keys(S.clues || {}).length;
+  const have = S.controls.filter((c) => clueOf(c.num)).length;
+  $('#cluesInfo').textContent = n ? `${n} indices enregistrés · ${have} / ${S.controls.length} balises posées en ont un` : 'Aucun indice enregistré';
+  if (!$('#cluesText').value && n) $('#cluesText').value = Object.entries(S.clues).map(([k, v]) => `${k} : ${v}`).join('\n');
+}
+$('#btnCluesSave').addEventListener('click', () => {
+  const c = parseClues($('#cluesText').value);
+  const n = Object.keys(c).length;
+  if (!n) return toast('Aucune ligne reconnue : écris « numéro : indice », une balise par ligne', 5000);
+  S.clues = c;
+  save(); showClues(); refreshLayers();
+  toast(`${n} indices enregistrés ✓ (ajoutés au GPX)`);
+});
+$('#btnCluesPaste').addEventListener('click', async () => {
+  try { $('#cluesText').value = await navigator.clipboard.readText(); toast('Collé : vérifie puis ✓ Enregistrer'); }
+  catch { toast('Collage bloqué : appuie longuement dans la case puis « Coller »', 4000); }
+});
+showClues();
+$('#chkPaths').checked = localStorage.getItem('megalonav_paths') === '1';
+$('#chkPaths').addEventListener('change', (e) => {
+  localStorage.setItem('megalonav_paths', e.target.checked ? '1' : '0');
+  toast(e.target.checked ? 'Petits chemins activés : touche 🔍 Relire' : 'Petits chemins désactivés : touche 🔍 Relire pour les retirer', 4000);
+});
+
 $('#ctlMove').addEventListener('click', () => {
   if (!editing || kpNew) return;
   const c = editing;
@@ -1111,7 +1155,7 @@ function mPerPhotoPx() {
 $('#btnDetect').addEventListener('click', () => runDetect(false));
 // lancée toute seule à la première ouverture de l'onglet Balises une fois la carte calée
 // version de la lecture automatique : quand elle s'améliore, la photo déjà chargée est relue toute seule
-const DETECT_VER = 3;
+const DETECT_VER = 4;
 function autoDetect() {
   if (!S.photo || !H || runDetect.running) return;
   if (forbidAuto && S.detectVer === DETECT_VER) return;
@@ -1175,7 +1219,7 @@ async function runDetect(auto) {
       // petits chemins en tirets noirs (absents d'OpenStreetMap) : comptés comme sentiers
       busy('Lecture des petits chemins en tirets…');
       await new Promise((r) => setTimeout(r, 30));
-      const paths = dashedPaths(rgba2, w2, h2, m2);
+      const paths = localStorage.getItem('megalonav_paths') === '1' ? dashedPaths(rgba2, w2, h2, m2) : [];
       S.forbidManual = S.forbidManual.filter((m) => !(m.type === F_PATH && m.auto));
       for (const c of paths) S.forbidManual.push({ id: 'k' + Math.random().toString(36).slice(2, 8), kind: 'line', type: F_PATH, auto: true, img: c.pts.map((p) => [p[0] / sc2, p[1] / sc2]) });
       runDetect.nPaths = paths.length; runDetect.kmPaths = paths.reduce((a, c) => a + c.lenM, 0) / 1000;
@@ -1870,7 +1914,7 @@ $('#btnGpxLeg').addEventListener('click', () => {
   const t = S.controls.find((c) => c.id === currentLeg.target);
   const ll = cLL(t);
   const name = `Vers ${t.num} (${currentLeg.mode})`;
-  gpxOut(`vers ${t.num} ${modeLabel(currentLeg.mode)} ${fmtM(currentLeg.len)}`, currentLeg.pts, [{ name: `${t.num} (${t.score} pt)`, lat: ll.lat, lon: ll.lng }], `Tronçon jusqu’à la balise ${t.num} (${t.score} pt), mode ${modeLabel(currentLeg.mode)}`);
+  gpxOut(`vers ${t.num} ${modeLabel(currentLeg.mode)} ${fmtM(currentLeg.len)}`, currentLeg.pts, [{ name: `${t.num}${clueOf(t.num) ? ' ' + clueOf(t.num).slice(0, 18) : ''}`, lat: ll.lat, lon: ll.lng, desc: `Balise ${t.num} (${t.score} pt)${clueOf(t.num) ? ' : ' + clueOf(t.num) : ''}` }], `Tronçon jusqu’à la balise ${t.num} (${t.score} pt), mode ${modeLabel(currentLeg.mode)}`);
 });
 
 $('#btnGpxPlan').addEventListener('click', () => {
@@ -1880,7 +1924,7 @@ $('#btnGpxPlan').addEventListener('click', () => {
   const wpts = S.plan.order.map((id, i) => {
     const c = S.controls.find((x) => x.id === id);
     const ll = cLL(c);
-    return { name: `${String(i + 1).padStart(2, '0')}-${c.num}${c.score === 5 ? '*' : ''}`, lat: ll.lat, lon: ll.lng, desc: `${c.score} pt` };
+    return { name: `${String(i + 1).padStart(2, '0')}-${c.num}${c.score === 5 ? '*' : ''}${clueOf(c.num) ? ' ' + clueOf(c.num).slice(0, 18) : ''}`, lat: ll.lat, lon: ll.lng, desc: `Balise ${c.num} (${c.score} pt)${clueOf(c.num) ? ' : ' + clueOf(c.num) : ''}` };
   });
   const f = cLL(finishNode());
   wpts.push({ name: 'Arrivee', lat: f.lat, lon: f.lng });
@@ -1958,7 +2002,7 @@ $('#btnGpxRest').addEventListener('click', () => {
     const leg = S.plan.legs[i];
     if (leg) for (const p of leg.pts) all.push(p);
     const ll = cLL(c);
-    if (ll) wpts.push({ name: `${String(++k).padStart(2, '0')}-${c.num}${c.score === 5 ? '*' : ''}`, lat: ll.lat, lon: ll.lng, desc: `${c.score} pt` });
+    if (ll) wpts.push({ name: `${String(++k).padStart(2, '0')}-${c.num}${c.score === 5 ? '*' : ''}${clueOf(c.num) ? ' ' + clueOf(c.num).slice(0, 18) : ''}`, lat: ll.lat, lon: ll.lng, desc: `Balise ${c.num} (${c.score} pt)${clueOf(c.num) ? ' : ' + clueOf(c.num) : ''}` });
   });
   const last = S.plan.legs[S.plan.order.length];
   if (last) for (const p of last.pts) all.push(p);
@@ -2506,7 +2550,7 @@ function updateHud() {
   }
   const from = currentXY();
   const to = cXY(t);
-  let txt = `→ ${t.num} (${t.score} pt${t.score > 1 ? 's' : ''})`;
+  let txt = `→ ${t.num} (${t.score} pt${t.score > 1 ? 's' : ''})${clueOf(t.num) ? ' · ' + clueOf(t.num) : ''}`;
   if (from) txt += ` · ${fmtM(distXY(from, to))} · Az ${Math.round(bearingXY(from, to))}°`;
   targetBearing = from ? bearingXY(from, to) : null;
   drawArrow();

@@ -68,6 +68,13 @@ console.log('erreur position balises (m): max', Math.max(...errs).toFixed(1), 'm
   // on remet en place
   await page.evaluate((p) => { window.__mn.S.controls[0].img = JSON.parse(p); }, c0);
 }
+{ // indices
+  await page.evaluate(() => { document.querySelector('#cluesBox').open = true; });
+  const txt = await page.evaluate(() => window.__mn.S.controls.map((c) => `${c.num} : Rocher`).join('\n'));
+  await page.fill('#cluesText', txt);
+  await page.click('#btnCluesSave');
+  console.log('indices:', await page.textContent('#cluesInfo'));
+}
 // plan
 await page.click('[data-tab=plan]');
 const t1 = Date.now();
@@ -75,6 +82,7 @@ await page.click('#btnPlan');
 await page.waitForFunction(() => window.__mn.S.plan && window.__mn.S.plan.legs, null, { timeout: 120000 });
 await page.waitForFunction(() => document.querySelector('#busy').classList.contains('hidden'), null, { timeout: 120000 });
 console.log('plan', Date.now() - t1, 'ms :', await page.textContent('#planInfo'));
+{ const dl = page.waitForEvent('download'); await page.click('#btnGpxPlan'); const d = await dl; await d.saveAs('/tmp/e2e/plan-clues.gpx'); }
 {
   const o1 = await page.evaluate(() => window.__mn.S.plan.order.join(','));
   const arrows = await page.evaluate(() => document.querySelectorAll('.dirArrow').length);

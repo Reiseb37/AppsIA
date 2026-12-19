@@ -175,3 +175,6 @@ ol.plan li { padding: 6px 0; border-bottom: 1px solid #222b3a; }
 
 /* balise en cours de déplacement */
 .moving { filter: drop-shadow(0 0 6px #00e5ff) drop-shadow(0 0 3px #00e5ff); }
+
+#cluesText { width: 100%; box-sizing: border-box; font-size: 16px; padding: 8px; border-radius: 10px; background: var(--s2); color: var(--fg); border: 1px solid var(--line); }
+.kp-clue { color: #ffd166; font-weight: 700; font-size: 15px; padding: 2px 4px 6px; min-height: 0; }

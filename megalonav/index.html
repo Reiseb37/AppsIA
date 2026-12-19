@@ -144,6 +144,7 @@
         <details class="more" open>
           <summary>Zones et routes interdites</summary>
           <div id="forbidInfo" class="info"></div>
+          <div class="row"><label class="chk"><input type="checkbox" id="chkPaths"> Lire aussi les petits chemins en tirets (expérimental)</label></div>
           <div class="row tiles" id="forbidTools">
             <button id="btnDetect"><b>🔍</b>Relire</button>
             <button data-tool="fzone"><b>⛔</b>Zone</button>
@@ -151,6 +152,16 @@
             <button data-tool="fpass"><b>)(</b>Passage</button>
             <button data-tool="fedit"><b>✎</b>Corriger</button>
           </div>
+        </details>
+        <details class="more" id="cluesBox">
+          <summary>📋 Indices des balises</summary>
+          <p class="hint">Sur la photo, appuie longuement sur la liste des balises (Google Lens : « Sélectionner le texte »), copie, puis colle ici. Une balise par ligne, par exemple « 189 : Rocher ».</p>
+          <textarea id="cluesText" rows="5" placeholder="175 : Poteau&#10;176 : Haie&#10;189 : Rocher"></textarea>
+          <div class="row">
+            <button id="btnCluesPaste">📋 Coller</button>
+            <button id="btnCluesSave" class="primary">✓ Enregistrer</button>
+          </div>
+          <div id="cluesInfo" class="info"></div>
         </details>
         <details class="more">
           <summary>Départ et arrivée</summary>
@@ -163,6 +174,7 @@
             <button id="kpS1" class="kp-score">1 pt</button>
             <button id="kpS5" class="kp-score">5 pts</button>
           </div>
+          <div id="kpClue" class="kp-clue"></div>
           <div class="kp-grid">
             <button data-k="1">1</button><button data-k="2">2</button><button data-k="3">3</button>
             <button data-k="4">4</button><button data-k="5">5</button><button data-k="6">6</button>
