@@ -14,7 +14,7 @@ export function buildGPX(name, tracks, waypoints = [], desc = '') {
   out.push('<gpx version="1.1" creator="Megalo-Nav" xmlns="http://www.topografix.com/GPX/1/1" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.topografix.com/GPX/1/1 http://www.topografix.com/GPX/1/1/gpx.xsd">');
   out.push(`  <metadata><name>${esc(name)}</name>${desc ? `<desc>${esc(desc)}</desc>` : ''}<time>${new Date().toISOString()}</time></metadata>`);
   for (const w of waypoints) {
-    out.push(`  <wpt lat="${f7(w.lat)}" lon="${f7(w.lon)}"><name>${esc(w.name)}</name>${w.desc ? `<desc>${esc(w.desc)}</desc>` : ''}<sym>Flag, Red</sym></wpt>`);
+    out.push(`  <wpt lat="${f7(w.lat)}" lon="${f7(w.lon)}"><name>${esc(w.name)}</name>${w.desc ? `<cmt>${esc(w.desc)}</cmt><desc>${esc(w.desc)}</desc>` : ''}<sym>Flag, Red</sym><type>Balise</type></wpt>`);
   }
   for (const t of tracks) {
     out.push(`  <trk><name>${esc(t.name)}</name>${desc ? `<desc>${esc(desc)}</desc>` : ''}<type>hiking</type><trkseg>`);

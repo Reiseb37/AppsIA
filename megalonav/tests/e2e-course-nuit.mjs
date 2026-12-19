@@ -184,6 +184,9 @@ console.log('poche : reste après un toucher', pv1, '| texte', await page.textCo
   await page.evaluate((g) => window.__mn.simAt(g[0] + 0.0009, g[1]), tgt.geo);
   await page.waitForTimeout(500);
   console.log('auto-pointage', tgt.num, ':', v0, '→', await page.evaluate(() => window.__mn.S.race.visited.length), '|', await page.textContent('#toast'));
+  { const r = await page.evaluate(() => { const m = window.__mn; m.S.race.paceS = [{ id: 'x', act: 45, plan: 20, from: 0 }]; m.showHome(); return [m.paceFactor(), m.planRemainMin()]; });
+    await page.waitForTimeout(300); console.log('retard: facteur', r[0], 'reste', Math.round(r[1]), 'min |', await page.textContent('#hudHome'), '|', await page.textContent('#toast'));
+    await page.evaluate(() => { window.__mn.S.race.paceS = []; }); }
 }
 await page.click('[data-tab=troncon]'); await page.waitForTimeout(300);
 await page.locator('#segGrid button').nth(2).click(); await page.waitForTimeout(300); await idle(); await page.waitForTimeout(300);
@@ -219,6 +222,11 @@ for (const t of ['zone', 'calage', 'balises', 'plan', 'course', 'troncon']) {
   await page.screenshot({ path: `ui-${t}.png` });
 }
 console.log('fixed', await page.evaluate(() => localStorage.getItem('megalonav_fixed')));
+{ // rythme réel : balise faite 50 % plus lentement que prévu
+  await page.evaluate(() => { window.__mn.S.race.paceS = [{ id: 'x', act: 30, plan: 20, from: 0 }]; });
+  await page.evaluate(() => window.__mn.showHome()); console.log('plan', await page.evaluate(() => { const p = window.__mn.S.plan; return p ? Object.keys(p).join(',') + ' legs ' + (p.legs && p.legs.length) : 'none'; }), 'facteur', await page.evaluate(() => window.__mn.paceFactor()), 'reste plan', await page.evaluate(() => window.__mn.planRemainMin()));
+  console.log('rythme hud:', await page.textContent('#hudHome'));
+}
 await page.click('[data-tab=course]'); await page.waitForTimeout(300);
 await page.click('#tab-course details.more summary'); await page.uncheck('#chkSim'); await page.waitForTimeout(200);
 console.log('sim off', await page.textContent('#gpsInfo'));

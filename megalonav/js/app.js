@@ -43,7 +43,7 @@ const S = Object.assign(
 );
 S.settings = { ...DEFAULT_SETTINGS, ...S.settings };
 if (!S.paceV8) { if (S.settings.pace === 7) S.settings.pace = 8; S.paceV8 = true; }
-export const VERSION = 'v5.5';
+export const VERSION = 'v5.6';
 document.getElementById('appVer').textContent = VERSION;
 
 // ---------------------------------------------------------------- mise à jour de l'appli
@@ -1697,6 +1697,7 @@ $('#btnPlan').addEventListener('click', async () => {
     delete $('#planInfo').dataset.stale;
     S.race.visited = [];
     S.race.track = [];
+    S.race.paceS = []; S.race.legFromT = null; lateWarned = false;
     S.race.target = order[0] || null;
     save();
     refreshLayers();
@@ -1721,7 +1722,7 @@ $('#btnReverse').addEventListener('click', async () => {
     busy('Inversion du sens…');
     const legs = await routeLegs(order);
     S.plan = { ...P, order, time, legs };
-    S.race.visited = []; S.race.track = []; S.race.target = order[0] || null;
+    S.race.visited = []; S.race.track = []; S.race.paceS = []; S.race.legFromT = null; lateWarned = false; S.race.target = order[0] || null;
     currentLeg = null;
     save(); refreshLayers();
     const dt = Math.round(time - (P.time || 0));
@@ -1923,6 +1924,7 @@ $('#btnPunch').addEventListener('click', () => {
     const id = lastPunch.id;
     lastPunch = null;
     S.race.visited = S.race.visited.filter((x) => x !== id);
+    if (S.race.paceS) { const sm = S.race.paceS.find((x) => x.id === id); S.race.paceS = S.race.paceS.filter((x) => x.id !== id); if (sm) S.race.legFromT = sm.from; }
     S.race.target = id;
     currentLeg = null;
     save();
@@ -1940,6 +1942,7 @@ $('#btnPunch').addEventListener('click', () => {
     toast(`Balise ${t.num} dé-pointée. Touche 🔄 pour refaire le circuit avec elle.`, 4000);
     return;
   }
+  recordPace(t);
   S.race.visited.push(t.id);
   lastPunch = { id: t.id, t: Date.now() };
   setTimeout(updatePunchBtn, UNDO_MS + 100);
@@ -1973,7 +1976,7 @@ $('#btnReplan').addEventListener('click', async () => {
     // nouvelle matrice : nœud 0 = position actuelle (remplace le départ)
     const ctl = PC().filter(inZone);
     const pts = [from, cXY(finishNode()), ...ctl.map(cXY)];
-    const T0 = await call('matrix', { points: pts, isControl: [false, false, ...ctl.map(() => true)], settings: S.settings, mode: 'mixte' }, (p) => busy(`Temps entre balises… ${Math.round(p * 100)} %`));
+    const T0 = await call('matrix', { points: pts, isControl: [false, false, ...ctl.map(() => true)], settings: effSettings(), mode: 'mixte' }, (p) => busy(`Temps entre balises… ${Math.round(p * 100)} %`));
     const ids = ['pos', 'finish', ...ctl.map((c) => c.id)];
     const scores = ids.map((id) => S.controls.find((c) => c.id === id)?.score || 0);
     const visitedIdx = ids.map((id, i) => (S.race.visited.includes(id) ? i : -1)).filter((i) => i >= 0);
@@ -1981,6 +1984,7 @@ $('#btnReplan').addEventListener('click', async () => {
     const res = await call('optimize', { T: T0, scores, start: 0, finish: 1, budget, visited: visitedIdx });
     const order = res.route.slice(1, -1).map((i) => ids[i]);
     const legs = await routeLegs(order, from);
+    S.race.legFromT = Date.now(); lateWarned = false;
     S.plan = { nodes, T: S.plan.T, order: [...S.race.visited, ...order], time: res.time, score: res.score, legs: [...S.race.visited.map(() => ({ pts: [], min: 0, len: 0 })), ...legs] };
     S.race.target = order[0] || null;
     currentLeg = null;
@@ -2004,6 +2008,16 @@ $('#btnReplan').addEventListener('click', async () => {
 function gpxName(label) {
   const d = new Date();
   return `MN ${String(d.getHours()).padStart(2, '0')}h${String(d.getMinutes()).padStart(2, '0')} ${label}`;
+}
+// Point GPX d'une balise : numéro de balise en premier (c'est ce qu'affichent Outdooractive et la montre),
+// puis ★ pour 5 pts, l'ordre de passage et l'indice ; détail complet en description.
+function wptOf(c, rank, ll) {
+  const clue = clueOf(c.num);
+  return {
+    name: `${c.num}${c.score === 5 ? ' ★5' : ''} · ${rank}e${clue ? ' · ' + clue.slice(0, 20) : ''}`,
+    lat: ll.lat, lon: ll.lng,
+    desc: `Balise ${c.num} · ${c.score} pt${c.score > 1 ? 's' : ''} · ${rank}e du circuit${clue ? ' · ' + clue : ''}`,
+  };
 }
 function gpxOut(label, pts, wpts, desc) {
   const name = gpxName(label);
@@ -2040,10 +2054,10 @@ $('#btnGpxPlan').addEventListener('click', () => {
   const wpts = S.plan.order.map((id, i) => {
     const c = S.controls.find((x) => x.id === id);
     const ll = cLL(c);
-    return { name: `${String(i + 1).padStart(2, '0')}-${c.num}${c.score === 5 ? '*' : ''}${clueOf(c.num) ? ' ' + clueOf(c.num).slice(0, 18) : ''}`, lat: ll.lat, lon: ll.lng, desc: `Balise ${c.num} (${c.score} pt)${clueOf(c.num) ? ' : ' + clueOf(c.num) : ''}` };
+    return wptOf(c, i + 1, ll);
   });
   const f = cLL(finishNode());
-  wpts.push({ name: 'Arrivee', lat: f.lat, lon: f.lng });
+  wpts.push({ name: '🏁 Arrivée', lat: f.lat, lon: f.lng, desc: 'Arrivée' });
   gpxOut(`Circuit ${S.plan.order.length} bal ${S.plan.score}pts`, all, wpts, `Circuit complet Mégal'O Night : ${S.plan.order.length} balises, ${S.plan.score} pts, du départ à l’arrivée`);
 });
 
@@ -2118,12 +2132,12 @@ $('#btnGpxRest').addEventListener('click', () => {
     const leg = S.plan.legs[i];
     if (leg) for (const p of leg.pts) all.push(p);
     const ll = cLL(c);
-    if (ll) wpts.push({ name: `${String(++k).padStart(2, '0')}-${c.num}${c.score === 5 ? '*' : ''}${clueOf(c.num) ? ' ' + clueOf(c.num).slice(0, 18) : ''}`, lat: ll.lat, lon: ll.lng, desc: `Balise ${c.num} (${c.score} pt)${clueOf(c.num) ? ' : ' + clueOf(c.num) : ''}` });
+    if (ll) wpts.push(wptOf(c, ++k, ll));
   });
   const last = S.plan.legs[S.plan.order.length];
   if (last) for (const p of last.pts) all.push(p);
   const f = cLL(finishNode());
-  if (f) wpts.push({ name: 'Arrivee', lat: f.lat, lon: f.lng });
+  if (f) wpts.push({ name: '🏁 Arrivée', lat: f.lat, lon: f.lng, desc: 'Arrivée' });
   if (all.length < 2) return toast('Plus de tracé à exporter : touche 🔄 pour refaire le circuit');
   const hh = new Date().toTimeString().slice(0, 5).replace(':', 'h');
   const pts = wpts.length - 1, sc = S.plan.order.filter((id) => !S.race.visited.includes(id)).reduce((a, id) => a + (S.controls.find((c) => c.id === id)?.score || 0), 0);
@@ -2470,13 +2484,50 @@ function checkNear(dist, t) {
   }
 }
 
+// ---- Rythme réel : temps mis entre deux balises comparé au temps prévu du plan.
+// Sert à recaler le retour à l'arrivée et le 🔄 Refaire sur ta vraie vitesse (nuit, boue, fatigue).
+let lateWarned = false;
+function recordPace(t) {
+  const now = Date.now();
+  if (!S.race.paceS) S.race.paceS = [];
+  const ord = S.plan ? S.plan.order : [];
+  const k = ord.indexOf(t.id);
+  const last = S.race.visited[S.race.visited.length - 1];
+  const leg = S.plan && S.plan.legs && S.plan.legs[k];
+  const from = S.race.legFromT;
+  if (from && leg && leg.min > 0 && (k === 0 || ord[k - 1] === last || !last)) {
+    const act = (now - from) / 60000, plan = leg.min + (S.settings.controlTime || 0);
+    if (act / plan > 0.4 && act / plan < 3) S.race.paceS.push({ id: t.id, act, plan, from });
+  }
+  S.race.legFromT = now;
+}
+function paceFactor() {
+  let a = 0, p = 0;
+  for (const x of S.race.paceS || []) { a += x.act; p += x.plan; }
+  if (p < 8) return 1;
+  return Math.min(1.8, Math.max(0.75, a / p));
+}
+function effSettings() { const f = paceFactor(); return f === 1 ? S.settings : { ...S.settings, pace: S.settings.pace * f }; }
+function planRemainMin() {
+  if (!S.plan || !S.plan.legs) return null;
+  const ord = S.plan.order, legs = S.plan.legs;
+  let m = 0, n = 0;
+  for (let k = 0; k < legs.length; k++) {
+    const id = ord[k];
+    if (id && S.race.visited.includes(id)) continue;
+    const L = id && id === S.race.target && currentLeg && currentLeg.target === id ? currentLeg : legs[k];
+    if (L && L.min > 0) m += L.min;
+    if (id) n++;
+  }
+  return m * paceFactor() + n * (S.settings.controlTime || 0);
+}
 let homeBusy = false, homeAt = 0, homeLevel = 0, homeMin = null;
 async function checkHome(force = false) {
   if (!gps || !proj || !gridInfo || homeBusy || !finishNode() || !cXY(finishNode())) return;
   if (!force && Date.now() - homeAt < 20000) { showHome(); return; }
   homeBusy = true; homeAt = Date.now();
   try {
-    const r = await call('route', { mode: 'mixte', from: currentXY(), to: cXY(finishNode()), settings: S.settings });
+    const r = await call('route', { mode: 'mixte', from: currentXY(), to: cXY(finishNode()), settings: effSettings() });
     homeMin = r.minutes;
   } catch { /* garde la dernière valeur */ } finally { homeBusy = false; }
   showHome();
@@ -2486,7 +2537,17 @@ function showHome() {
   if (homeMin == null) { el.textContent = ''; return; }
   const slack = remainingMin() - margin() - homeMin;
   const lvl = slack <= 5 ? 2 : slack <= 15 ? 1 : 0;
-  el.textContent = lvl === 2 ? `🏁 RENTRE MAINTENANT · arrivée à ${fmtMin(homeMin)}` : `🏁 Arrivée à ${fmtMin(homeMin)} · marge ${fmtMin(Math.max(0, slack))}`;
+  const f = paceFactor(), fTxt = f === 1 ? '' : ` · rythme ${f > 1 ? '+' : '−'}${Math.round(Math.abs(f - 1) * 100)} %`;
+  el.textContent = (lvl === 2 ? `🏁 RENTRE MAINTENANT · arrivée à ${fmtMin(homeMin)}` : `🏁 Arrivée à ${fmtMin(homeMin)} · marge ${fmtMin(Math.max(0, slack))}`) + fTxt;
+  const pr = planRemainMin();
+  if (pr != null && lvl < 2 && S.race.visited.length && pr > remainingMin() - margin() + 5) {
+    el.textContent += ` · ⚠ circuit trop long de ${fmtMin(pr - (remainingMin() - margin()))} : 🔄`;
+    if (!lateWarned) {
+      lateWarned = true;
+      alertAll('⚠ Circuit trop long à ton rythme', 'Touche 🔄 Refaire le circuit depuis ici', [400, 150, 400, 150, 400], 'late');
+      toast('À ton rythme, le circuit prévu dépasse l’heure : touche 🔄 Refaire le circuit depuis ici', 7000);
+    }
+  }
   el.className = 'home' + (lvl === 2 ? ' alert' : lvl === 1 ? ' warn' : '');
   if (lvl > homeLevel) {
     alertAll(lvl === 2 ? '🏁 RENTRE MAINTENANT' : '🏁 Plus que 15 min de marge', `Arrivée à ${fmtMin(homeMin)} de trajet`, lvl === 2 ? [800, 200, 800, 200, 800] : [400, 200, 400], 'home');
@@ -2676,7 +2737,7 @@ function updateHud() {
   if (from) txt += ` · ${fmtM(distXY(from, to))} · Az ${Math.round(bearingXY(from, to))}°`;
   targetBearing = from ? bearingXY(from, to) : null;
   drawArrow();
-  if (gps && from) { checkNear(distXY(from, to), t); checkHome(); }
+  if (gps && from) { if (!(gps.acc > 30) || simOn) checkNear(distXY(from, to), t); checkHome(); }
   $('#hudTarget').textContent = txt;
   $('#hudLeg').textContent = currentLeg && currentLeg.target === t.id ? `${currentLeg.mode} : ${fmtM(currentLeg.len)} · ~${fmtMin(currentLeg.min)}${currentLeg.blocked ? ' · ⚠ obstacle sur la ligne droite' : ''}` : '';
 }
@@ -2803,4 +2864,4 @@ $$('.panel.sheet').forEach((pn) => {
   un.addEventListener('touchend', (e) => { if (y0 !== null && e.changedTouches[0].clientY - y0 > 40) { e.preventDefault(); y0 = null; } else y0 = null; });
 });
 
-window.__mn = { S, geo, photo, get forbidAuto() { return forbidAuto; }, get H() { return H; }, get gridInfo() { return gridInfo; }, get gps() { return gps; }, simAt: (a, b) => setSimPos(a, b, false), imgToGeo, call, CLASS_LABELS, ocrClues, idbSet };
+window.__mn = { paceFactor, showHome, planRemainMin, S, geo, photo, get forbidAuto() { return forbidAuto; }, get H() { return H; }, get gridInfo() { return gridInfo; }, get gps() { return gps; }, simAt: (a, b) => setSimPos(a, b, false), imgToGeo, call, CLASS_LABELS, ocrClues, idbSet };
