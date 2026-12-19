@@ -42,7 +42,8 @@ const S = Object.assign(
   loadState() || {}
 );
 S.settings = { ...DEFAULT_SETTINGS, ...S.settings };
-export const VERSION = 'v5.4';
+if (!S.paceV8) { if (S.settings.pace === 7) S.settings.pace = 8; S.paceV8 = true; }
+export const VERSION = 'v5.5';
 document.getElementById('appVer').textContent = VERSION;
 
 // ---------------------------------------------------------------- mise à jour de l'appli
@@ -2778,4 +2779,28 @@ document.addEventListener('visibilitychange', () => {
 })();
 
 // Exposé pour les tests automatiques
+// Feuilles du bas repliables : glisser la poignée vers le bas → carte plein écran ; vers le haut ou toucher → menu
+$$('.panel.sheet').forEach((pn) => {
+  const grab = pn.querySelector('.grab');
+  if (!grab) return;
+  const un = document.createElement('button');
+  un.className = 'unfold';
+  un.textContent = '▲ Menu';
+  grab.after(un);
+  const set = (c) => {
+    pn.classList.toggle('collapsed', c);
+    setTimeout(() => { geo.invalidateSize(); photo.invalidateSize(); }, 60);
+  };
+  let y0 = null;
+  const start = (y) => { y0 = y; };
+  const end = (y) => { if (y0 === null) return; const d = y - y0; y0 = null; if (d > 40) set(true); else if (d < -40) set(false); else if (Math.abs(d) < 8 && pn.classList.contains('collapsed')) set(false); };
+  grab.addEventListener('touchstart', (e) => start(e.touches[0].clientY), { passive: true });
+  grab.addEventListener('touchend', (e) => end(e.changedTouches[0].clientY));
+  grab.addEventListener('mousedown', (e) => start(e.clientY));
+  window.addEventListener('mouseup', (e) => end(e.clientY));
+  un.addEventListener('click', () => set(false));
+  un.addEventListener('touchstart', (e) => start(e.touches[0].clientY), { passive: true });
+  un.addEventListener('touchend', (e) => { if (y0 !== null && e.changedTouches[0].clientY - y0 > 40) { e.preventDefault(); y0 = null; } else y0 = null; });
+});
+
 window.__mn = { S, geo, photo, get forbidAuto() { return forbidAuto; }, get H() { return H; }, get gridInfo() { return gridInfo; }, get gps() { return gps; }, simAt: (a, b) => setSimPos(a, b, false), imgToGeo, call, CLASS_LABELS, ocrClues, idbSet };

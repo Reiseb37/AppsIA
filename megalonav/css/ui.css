@@ -178,3 +178,10 @@ ol.plan li { padding: 6px 0; border-bottom: 1px solid #222b3a; }
 
 #cluesText { width: 100%; box-sizing: border-box; font-size: 16px; padding: 8px; border-radius: 10px; background: var(--s2); color: var(--fg); border: 1px solid var(--line); }
 .kp-clue { color: #ffd166; font-weight: 700; font-size: 15px; padding: 2px 4px 6px; min-height: 0; }
+
+/* feuille repliable : glisser la poignée vers le bas = carte plein écran */
+.panel.sheet > .grab { box-sizing: content-box; padding: 12px 38%; margin: -6px auto 2px; background-clip: content-box; touch-action: none; cursor: grab; }
+.panel.sheet.collapsed { max-height: 46px !important; overflow: hidden !important; padding-bottom: 0; }
+.panel.sheet.collapsed > *:not(.grab):not(.unfold) { display: none !important; }
+.panel.sheet .unfold { display: none; }
+.panel.sheet.collapsed .unfold { display: block; width: 100%; min-height: 34px; margin: 0; padding: 4px; font-size: 15px; background: transparent; border: 0; color: var(--mute); }

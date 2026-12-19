@@ -75,7 +75,7 @@ const VEG = new Set([C.VEG_SLOW, C.VEG_DIFF, C.VEG_FIGHT]);
 const FIXED = new Set([C.FORBIDDEN_ROUTE]);
 
 export const DEFAULT_SETTINGS = {
-  pace: 7.0, // min/km sur chemin
+  pace: 8.0, // min/km sur chemin
   night: 1.3, // facteur de pénalité hors chemin la nuit (1 = de jour)
   pathPenalty: 6, // mode "chemins" : surcoût ajouté hors chemin
   controlTime: 1.0, // min passées par balise (recherche + pointage)
