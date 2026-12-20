@@ -112,6 +112,13 @@ console.log('plan', Date.now() - t1, 'ms :', await page.textContent('#planInfo')
   await tap(nums[3]); // retouche la dernière = retirée
   await tap(nums[1]); // retire celle du milieu
   await page.evaluate(() => document.querySelector('#tab-plan .panel.sheet').classList.remove('collapsed')); await page.waitForTimeout(200);
+  const ordNow = async () => page.evaluate(() => (window.__mn.S.persoDraft || []).join(','));
+  const before = await ordNow();
+  await page.click('[data-tab=course]'); await page.waitForTimeout(300); await page.click('[data-tab=plan]'); await page.waitForTimeout(800);
+  const afterTab = await ordNow(), boxTab = await page.isVisible('#persoBox');
+  await page.reload(); await page.waitForTimeout(2500); await page.click('[data-tab=plan]');
+  await page.waitForFunction(() => document.querySelector('#busy').classList.contains('hidden'), null, { timeout: 120000 }); await page.waitForTimeout(800);
+  console.log('perso garde: onglet', afterTab === before && boxTab, '| rechargement', (await ordNow()) === before && await page.isVisible('#persoBox'), '| badges', await page.evaluate(() => document.querySelectorAll('.persoNum').length));
   const info = await page.textContent('#persoInfo');
   await page.screenshot({ path: '/tmp/e2e/perso.png' });
   const badges = await page.evaluate(() => document.querySelectorAll('.persoNum').length);
@@ -119,6 +126,15 @@ console.log('plan', Date.now() - t1, 'ms :', await page.textContent('#planInfo')
   await page.waitForFunction(() => document.querySelector('#busy').classList.contains('hidden'), null, { timeout: 120000 });
   const P = await page.evaluate(() => { const p = window.__mn.S.plan; return { order: p.order.map((id) => window.__mn.S.controls.find((c) => c.id === id).num).join(','), legs: p.legs.length, perso: p.perso, score: p.score, time: Math.round(p.time) }; });
   console.log('perso: choisies', nums.join(','), '| info', info.replace(/\s+/g, ' '), '| badges', badges, '| validé', JSON.stringify(P), '| toast', await page.textContent('#toast'));
+  { // regarder une balise dans l'onglet Balises sans la changer ne doit pas effacer le circuit
+    await page.click('[data-tab=balises]'); await page.waitForTimeout(1500);
+    await page.waitForFunction(() => document.querySelector('#busy').classList.contains('hidden'), null, { timeout: 120000 });
+    await page.locator('#photomap .mk-ctl').first().dispatchEvent('click'); await page.waitForTimeout(300);
+    const kp = await page.isVisible('#ctlEdit');
+    await page.click('#ctlOk'); await page.waitForTimeout(300);
+    await page.click('[data-tab=plan]'); await page.waitForTimeout(500);
+    console.log('perso après balises: pavé', kp, '| circuit gardé', await page.evaluate(() => !!(window.__mn.S.plan && window.__mn.S.plan.perso)));
+  }
   // revenir au circuit optimal pour la suite
   await page.click('#btnPlan'); await page.waitForFunction(() => document.querySelector('#busy').classList.contains('hidden'), null, { timeout: 120000 });
   console.log('perso retour optimal', (await page.evaluate(() => window.__mn.S.plan.order.join(','))) === optOrder);

@@ -43,7 +43,7 @@ const S = Object.assign(
 );
 S.settings = { ...DEFAULT_SETTINGS, ...S.settings };
 if (!S.paceV8) { if (S.settings.pace === 7) S.settings.pace = 8; S.paceV8 = true; }
-export const VERSION = 'v5.7';
+export const VERSION = 'v5.8';
 document.getElementById('appVer').textContent = VERSION;
 
 // ---------------------------------------------------------------- mise à jour de l'appli
@@ -332,6 +332,7 @@ function showTab(name) {
   if (name === 'course') { requestWake(); updateHud(); }
   if (name === 'zone') setTimeout(checkReady2, 500);
   if (name === 'plan' && gridInfo) zoneCheck();
+  if (name === 'plan' && !perso && S.persoDraft && typeof persoOpen === 'function' && proj) setTimeout(() => persoOpen(S.persoDraft), 50);
   showRef();
   showAxes();
   updateExpress();
@@ -969,10 +970,10 @@ function kpShowScore() {
   $('#kpS1').classList.toggle('sel', kpScore === 1);
   $('#kpS5').classList.toggle('sel', kpScore === 5);
 }
-function closeEdit() {
+function closeEdit(changed = true) {
   editing = null;
   $('#ctlEdit').classList.add('hidden');
-  S.plan = null;
+  if (changed) S.plan = null; // regarder une balise sans la modifier garde le circuit
   save();
   refreshLayers();
 }
@@ -987,13 +988,14 @@ $('#kpS5').addEventListener('click', () => { kpScore = 5; kpShowScore(); });
 $('#ctlOk').addEventListener('click', () => {
   if (!editing) return;
   const n = parseInt($('#ctlNum').value, 10);
+  const before = editing.num + '/' + editing.score;
   if (n) {
     const dup = S.controls.find((c) => c !== editing && c.num === n && c.sheet === editing.sheet);
     if (dup) return toast(`La balise ${n} est déjà posée sur cette carte`);
     editing.num = n;
   }
   editing.score = kpScore;
-  closeEdit();
+  closeEdit(kpNew || before !== editing.num + '/' + editing.score);
 });
 // ---------------------------------------------------------------- INDICES DES BALISES (« 189 : Rocher »)
 function parseClues(text) {
@@ -1156,7 +1158,7 @@ $('#ctlDel').addEventListener('click', () => {
 $('#ctlCancel').addEventListener('click', () => {
   if (!editing) return;
   if (kpNew) S.controls = S.controls.filter((c) => c !== editing);
-  closeEdit();
+  closeEdit(kpNew);
 });
 // Effacer toutes les balises d'un coup (départ et arrivée gardés), avec rétablissement possible pendant 20 s.
 let ctlBackup = null, ctlBackupTimer = null;
@@ -1829,6 +1831,7 @@ function persoRender() {
   }
   if (o.length) txt += `<br>Départ → ${nums.join(' → ')} → Arrivée`;
   $('#persoInfo').innerHTML = txt;
+  S.persoDraft = o.slice(); save(); // gardé si on change d'onglet, ferme l'appli ou recharge
   refreshLayers();
 }
 function drawPerso() {
@@ -1843,9 +1846,18 @@ function persoTap(c) {
   else { o.push(c.id); navigator.vibrate && navigator.vibrate(30); }
   persoRender();
 }
-function persoEnd() { perso = null; $('#persoBox').classList.add('hidden'); $('#btnPerso').classList.remove('hidden'); refreshLayers(); }
+function persoEnd() { perso = null; delete S.persoDraft; save(); $('#persoBox').classList.add('hidden'); $('#btnPerso').classList.remove('hidden'); refreshLayers(); }
+async function persoOpen(order) {
+  try {
+    const m = await persoMatrix();
+    perso = { order: (order || []).filter((id) => S.controls.some((c) => c.id === id)), nodes: m.nodes, T: m.T };
+  } catch (err) { return toast('Erreur : ' + err.message, 5000); }
+  $('#persoBox').classList.remove('hidden'); $('#btnPerso').classList.add('hidden');
+  persoRender();
+}
 $('#btnPerso').addEventListener('click', async () => {
   if (!checkReady()) return;
+  if (S.persoDraft) return persoOpen(S.persoDraft);
   try {
     const m = await persoMatrix();
     perso = { order: [], nodes: m.nodes, T: m.T };
