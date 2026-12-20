@@ -43,7 +43,7 @@ const S = Object.assign(
 );
 S.settings = { ...DEFAULT_SETTINGS, ...S.settings };
 if (!S.paceV8) { if (S.settings.pace === 7) S.settings.pace = 8; S.paceV8 = true; }
-export const VERSION = 'v5.8';
+export const VERSION = 'v5.9';
 document.getElementById('appVer').textContent = VERSION;
 
 // ---------------------------------------------------------------- mise à jour de l'appli

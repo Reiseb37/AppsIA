@@ -190,3 +190,11 @@ ol.plan li { padding: 6px 0; border-bottom: 1px solid #222b3a; }
 .mk.persoSel { box-shadow: 0 0 0 3px #2f81f7, 0 0 10px #2f81f7; }
 .persoNum { background: #2f81f7; color: #fff; font-weight: 800; font-size: 12px; min-width: 20px; height: 20px; line-height: 20px; border-radius: 10px; text-align: center; padding: 0 3px; box-shadow: 0 0 3px #000; }
 #persoInfo .bad { color: #ff7b72; font-weight: 700; }
+
+/* balises à 5 points bien visibles : disque rouge plein, chiffre blanc */
+.mk.mk-ctl.five { background: #e5252a; border-color: #fff; color: #fff; text-shadow: 0 0 2px #000; box-shadow: 0 0 0 2px #e5252a, 0 0 8px rgba(229,37,42,.8); font-weight: 800; }
+.mk.mk-ctl.five.skip { background: rgba(229,37,42,.45); }
+.mk.mk-ctl.five.done { opacity: .35; }
+.mk.mk-ctl.five.persoSel { box-shadow: 0 0 0 3px #2f81f7, 0 0 12px #2f81f7; }
+#planList li.five { color: #ff6b6b; font-weight: 700; }
+.kp-five, #kpS5.sel { background: #e5252a !important; color: #fff !important; }
