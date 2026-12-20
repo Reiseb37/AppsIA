@@ -43,7 +43,7 @@ const S = Object.assign(
 );
 S.settings = { ...DEFAULT_SETTINGS, ...S.settings };
 if (!S.paceV8) { if (S.settings.pace === 7) S.settings.pace = 8; S.paceV8 = true; }
-export const VERSION = 'v5.6';
+export const VERSION = 'v5.7';
 document.getElementById('appVer').textContent = VERSION;
 
 // ---------------------------------------------------------------- mise à jour de l'appli
@@ -1234,7 +1234,11 @@ function drawCtlGeo() {
     if (visited.has(c.id)) extra += ' done';
     if (S.plan && !inPlan.has(c.id)) extra += ' skip';
     if (c.id === S.race.target && currentTab === 'course') extra += ' next';
+    const pk = perso && currentTab === 'plan' ? perso.order.indexOf(c.id) : -2;
+    if (pk >= 0) extra += ' persoSel';
+    else if (pk === -1) extra = extra.replace(' skip', '');
     const m = L.marker(ll, { icon: ctlIcon(c, extra) }).addTo(ctlGeoLayer);
+    if (pk >= 0) L.marker(ll, { interactive: false, icon: L.divIcon({ className: '', html: `<div class="persoNum">${pk + 1}</div>`, iconSize: [20, 20], iconAnchor: [-6, 24] }) }).addTo(ctlGeoLayer);
     const pick = () => {
       S.race.target = c.id;
       currentLeg = null;
@@ -1244,6 +1248,7 @@ function drawCtlGeo() {
     };
     m.on('click', () => {
       if (currentTab === 'troncon') return segTo(c.id);
+      if (currentTab === 'plan' && perso) return persoTap(c);
       if (currentTab !== 'course') return;
       if (mapLocked) return toast('Carte verrouillée 🔒 : utilise ◀ ▶, appuie longtemps sur une balise, ou touche 🔒 pour déverrouiller', 3500);
       pick();
@@ -1754,6 +1759,7 @@ function addArrows(pts, first) {
 }
 
 function drawPlan() {
+  if (perso && currentTab === 'plan') return drawPerso();
   if (!S.plan || !S.plan.legs) return;
   S.plan.legs.forEach((l, i) => {
     L.polyline(l.pts, { color: '#f0883e', weight: currentTab === 'course' ? 3 : 4, opacity: 0.85, dashArray: currentTab === 'course' ? '6 6' : null, interactive: false }).addTo(planLayer);
@@ -1792,6 +1798,85 @@ function renderPlanList() {
   $('#planInfo').innerHTML = `<b>${S.plan.score} / ${total} pts</b> · ${S.plan.order.length} balises · ${fmtM(dist)} · estimé <b>${fmtMin(S.plan.time)}</b> (budget ${Math.round(planBudget())} min)` +
     (skipped.length ? `<br>Laissées : ${skipped.map((c) => c.num + (c.score === 5 ? '★' : '')).join(', ')}` : '');
 }
+
+// ---------------------------------------------------------------- 4b. PLAN PERSO
+// Seb choisit lui-même son circuit : il touche les balises dans l'ordre voulu,
+// l'appli affiche en direct points, temps estimé et marge, puis calcule les vrais itinéraires.
+let perso = null; // { order: [ids], nodes, T }
+async function persoMatrix() {
+  const ids = PC().filter(inZone).map((c) => c.id);
+  if (S.plan && S.plan.T && S.plan.nodes && S.plan.nodes[0] === 'start' && ids.every((id) => S.plan.nodes.includes(id))) return { nodes: S.plan.nodes, T: S.plan.T };
+  busy('Calcul des temps entre balises…');
+  try { return await computeMatrix(); } finally { busy(null); }
+}
+function persoTime(order) {
+  if (!perso || !perso.T) return null;
+  const q = [0, ...order.map((id) => perso.nodes.indexOf(id)), 1];
+  if (q.some((i) => i < 0)) return null;
+  let t = 0;
+  for (let k = 1; k < q.length; k++) t += perso.T[q[k - 1]][q[k]];
+  return t;
+}
+function persoRender() {
+  const o = perso.order, sc = o.reduce((a, id) => a + (S.controls.find((c) => c.id === id)?.score || 0), 0);
+  const total = PC().reduce((a, c) => a + c.score, 0);
+  const t = persoTime(o), b = planBudget();
+  const nums = o.map((id) => { const c = S.controls.find((x) => x.id === id); return c ? c.num + (c.score === 5 ? '★' : '') : '?'; });
+  let txt = o.length ? `<b>${sc} / ${total} pts</b> · ${o.length} balise${o.length > 1 ? 's' : ''}` : '<b>Touche les balises sur la carte dans l’ordre voulu.</b> Retouche la dernière pour l’enlever.';
+  if (t != null && o.length) {
+    const over = t - b;
+    txt += ` · estimé <b>${fmtMin(t)}</b> · ` + (over > 0 ? `<span class="bad">dépasse de ${fmtMin(over)} (≈ −${Math.ceil(over)} pts)</span>` : `marge ${fmtMin(-over)}`);
+  }
+  if (o.length) txt += `<br>Départ → ${nums.join(' → ')} → Arrivée`;
+  $('#persoInfo').innerHTML = txt;
+  refreshLayers();
+}
+function drawPerso() {
+  const seq = [cLL(S.start), ...perso.order.map((id) => cLL(S.controls.find((c) => c.id === id))), cLL(finishNode())].filter(Boolean);
+  if (seq.length > 1) L.polyline(seq, { color: '#2f81f7', weight: 4, opacity: 0.9, dashArray: '8 6', interactive: false }).addTo(planLayer);
+  for (let k = 1; k < seq.length; k++) addArrows([seq[k - 1], seq[k]].map((p) => [p.lat ?? p[0], p.lng ?? p[1]]), k === 1);
+}
+function persoTap(c) {
+  const o = perso.order, k = o.indexOf(c.id);
+  if (k >= 0 && k === o.length - 1) o.pop();
+  else if (k >= 0) { o.splice(k, 1); toast(`${c.num} retirée du circuit`); }
+  else { o.push(c.id); navigator.vibrate && navigator.vibrate(30); }
+  persoRender();
+}
+function persoEnd() { perso = null; $('#persoBox').classList.add('hidden'); $('#btnPerso').classList.remove('hidden'); refreshLayers(); }
+$('#btnPerso').addEventListener('click', async () => {
+  if (!checkReady()) return;
+  try {
+    const m = await persoMatrix();
+    perso = { order: [], nodes: m.nodes, T: m.T };
+  } catch (err) { return toast('Erreur : ' + err.message, 5000); }
+  $('#persoBox').classList.remove('hidden'); $('#btnPerso').classList.add('hidden');
+  persoRender();
+});
+$('#btnPersoUndo').addEventListener('click', () => { if (perso) { perso.order.pop(); persoRender(); } });
+$('#btnPersoClear').addEventListener('click', () => { if (perso && perso.order.length && window.confirm('Vider ton circuit ?')) { perso.order = []; persoRender(); } });
+$('#btnPersoFrom').addEventListener('click', () => { if (!perso) return; if (!S.plan || !S.plan.order) return toast('Pas encore de circuit calculé'); perso.order = S.plan.order.filter((id) => perso.nodes.includes(id)); persoRender(); });
+$('#btnPersoCancel').addEventListener('click', persoEnd);
+$('#btnPersoOk').addEventListener('click', async () => {
+  if (!perso || !perso.order.length) return toast('Touche au moins une balise');
+  const order = perso.order.slice(), time = persoTime(order), nodes = perso.nodes, T = perso.T;
+  const score = order.reduce((a, id) => a + (S.controls.find((c) => c.id === id)?.score || 0), 0);
+  try {
+    busy('Calcul des itinéraires…');
+    const legs = await routeLegs(order);
+    S.plan = { nodes, T, order, time, score, legs, perso: true };
+    delete $('#planInfo').dataset.stale;
+    S.race.visited = []; S.race.track = []; S.race.paceS = []; S.race.legFromT = null; lateWarned = false; S.race.target = order[0] || null;
+    currentLeg = null;
+    save();
+    persoEnd();
+    renderPlanList();
+    const over = time - planBudget();
+    toast(`Circuit perso : ${score} pts, ${fmtMin(time)}${over > 0 ? ` (dépasse de ${fmtMin(over)})` : ''}. Exporte le GPX.`, 5000);
+  } catch (err) {
+    toast('Erreur : ' + err.message, 5000);
+  } finally { busy(null); }
+});
 
 // ---------------------------------------------------------------- 5. COURSE
 $$('#modeSeg button').forEach((b) => {

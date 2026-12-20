@@ -185,3 +185,8 @@ ol.plan li { padding: 6px 0; border-bottom: 1px solid #222b3a; }
 .panel.sheet.collapsed > *:not(.grab):not(.unfold) { display: none !important; }
 .panel.sheet .unfold { display: none; }
 .panel.sheet.collapsed .unfold { display: block; width: 100%; min-height: 34px; margin: 0; padding: 4px; font-size: 15px; background: transparent; border: 0; color: var(--mute); }
+
+/* plan perso */
+.mk.persoSel { box-shadow: 0 0 0 3px #2f81f7, 0 0 10px #2f81f7; }
+.persoNum { background: #2f81f7; color: #fff; font-weight: 800; font-size: 12px; min-width: 20px; height: 20px; line-height: 20px; border-radius: 10px; text-align: center; padding: 0 3px; box-shadow: 0 0 3px #000; }
+#persoInfo .bad { color: #ff7b72; font-weight: 700; }

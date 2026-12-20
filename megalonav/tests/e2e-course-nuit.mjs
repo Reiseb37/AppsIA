@@ -7,6 +7,7 @@ const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome'
 const ctx = await browser.newContext({ viewport: { width: 412, height: 860 }, deviceScaleFactor: 1, geolocation: { latitude: pairs.ctlll[3][0] + 0.002, longitude: pairs.ctlll[3][1] }, permissions: ['geolocation'], acceptDownloads: true });
 const page = await ctx.newPage();
 const errors = [];
+page.on('console', (m) => { if (m.text().startsWith('DBG')) console.log('CONSOLE', m.text().slice(0, 200)); });
 page.on('pageerror', (e) => errors.push('pageerror ' + e.message));
 page.on('console', (m) => { if (m.type() === 'error') errors.push('console ' + m.text()); });
 await ctx.route(/data\.geopf\.fr|tile\.openstreetmap\.org/, (r) => r.fulfill({ status: 200, contentType: 'image/png', body: tile }));
@@ -94,6 +95,33 @@ console.log('plan', Date.now() - t1, 'ms :', await page.textContent('#planInfo')
   console.log('inverse ok', o1 === o2, '| flèches', arrows, 'dont départ', big, '| toast', await page.textContent('#toast'), '| version visible', await page.isVisible('#appVer'), await page.textContent('#appVer'));
   await page.click('#btnReverse'); await page.waitForTimeout(500);
   await page.waitForFunction(() => document.querySelector('#busy').classList.contains('hidden'), null, { timeout: 120000 });
+}
+{ // plan perso : je touche 3 balises dans l'ordre (dont une 5 pts), j'en retire une, je valide
+  const optOrder = await page.evaluate(() => window.__mn.S.plan.order.join(','));
+  await page.click('#btnPerso');
+  await page.waitForFunction(() => document.querySelector('#busy').classList.contains('hidden'), null, { timeout: 120000 });
+  const nums = await page.evaluate(() => { const S = window.__mn.S; const cs = S.controls.slice(0, 4); return cs.map((c) => String(c.num)); });
+  await page.evaluate(() => document.querySelector('#tab-plan .panel.sheet').classList.add('collapsed')); await page.waitForTimeout(200);
+  const tap = async (n) => {
+    await page.evaluate((n) => { const m = window.__mn; const c = m.S.controls.find((x) => String(x.num) === n); const el = [...document.querySelectorAll('#geomap .mk-ctl')].find((e) => e.textContent === n); m.geo.setView(m.geo.getCenter(), m.geo.getZoom(), { animate: false }); if (el) { const r = el.getBoundingClientRect(); const ll = m.geo.containerPointToLatLng([r.left + r.width / 2 - m.geo.getContainer().getBoundingClientRect().left, r.top + r.height / 2 - m.geo.getContainer().getBoundingClientRect().top]); m.geo.panTo(ll, { animate: false }); } }, n);
+    await page.waitForTimeout(200);
+    const box = await page.locator('#geomap .mk-ctl', { hasText: new RegExp('^' + n + '$') }).first().boundingBox();
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2); await page.waitForTimeout(250);
+  };
+  for (const n of nums) await tap(n);
+  await tap(nums[3]); // retouche la dernière = retirée
+  await tap(nums[1]); // retire celle du milieu
+  await page.evaluate(() => document.querySelector('#tab-plan .panel.sheet').classList.remove('collapsed')); await page.waitForTimeout(200);
+  const info = await page.textContent('#persoInfo');
+  await page.screenshot({ path: '/tmp/e2e/perso.png' });
+  const badges = await page.evaluate(() => document.querySelectorAll('.persoNum').length);
+  await page.click('#btnPersoOk');
+  await page.waitForFunction(() => document.querySelector('#busy').classList.contains('hidden'), null, { timeout: 120000 });
+  const P = await page.evaluate(() => { const p = window.__mn.S.plan; return { order: p.order.map((id) => window.__mn.S.controls.find((c) => c.id === id).num).join(','), legs: p.legs.length, perso: p.perso, score: p.score, time: Math.round(p.time) }; });
+  console.log('perso: choisies', nums.join(','), '| info', info.replace(/\s+/g, ' '), '| badges', badges, '| validé', JSON.stringify(P), '| toast', await page.textContent('#toast'));
+  // revenir au circuit optimal pour la suite
+  await page.click('#btnPlan'); await page.waitForFunction(() => document.querySelector('#busy').classList.contains('hidden'), null, { timeout: 120000 });
+  console.log('perso retour optimal', (await page.evaluate(() => window.__mn.S.plan.order.join(','))) === optOrder);
 }
 await page.screenshot({ path: '/tmp/e2e/shot-4-plan.png' });
 {

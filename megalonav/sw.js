@@ -1,5 +1,5 @@
 // Service worker : appli hors ligne + cache des tuiles de carte.
-const SHELL = 'shell-v45';
+const SHELL = 'shell-v46';
 const TILES = 'tiles-v1';
 const OCR = 'ocr-v1'; // lecteur de texte (≈ 8 Mo), gardé d'une version à l'autre
 const FILES = [
