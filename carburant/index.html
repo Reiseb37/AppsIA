@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#FFC61A">
+<meta name="apple-mobile-web-app-title" content="Où faire le plein">
+<title>Où faire le plein</title>
+<link rel="icon" href="icon.png">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap">
+<style>
+:root{--gazole:#FFC61A;--encre:#14213A;--papier:#fff;--gris:#58627A;--trait:#D5DAE4;--champ:#F1F3F8;--alerte:#A62B1F}
+@media (prefers-color-scheme:dark){:root{--papier:#14213A;--gris:#B3BCD0;--trait:#33415F;--champ:#1E2D4B;--alerte:#FFA79C;--texte:#F4F6FB}}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--papier);color:var(--texte,var(--encre));font:400 1.0625rem/1.45 Barlow,system-ui,sans-serif}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid #2F6BFF;outline-offset:2px}
+.page{max-width:34rem;margin:0 auto}
+/* Le totem : la seule surface colorée de la page */
+.totem{background:var(--gazole);color:var(--encre);padding:calc(1.25rem + env(safe-area-inset-top)) 1.25rem 1.25rem}
+.totem p{margin:0}
+.totem h1{font:700 clamp(2.1rem,10vw,3rem)/1 "Barlow Condensed",sans-serif;margin:.2rem 0 0;text-wrap:balance;overflow-wrap:anywhere}
+.prix{font:700 clamp(5.5rem,31vw,9rem)/.95 "Barlow Condensed",sans-serif;font-variant-numeric:tabular-nums;margin:.6rem 0 .3rem!important;letter-spacing:-.02em}
+.prix sup{font-size:.5em;vertical-align:baseline;position:relative;top:-.62em;margin-left:.04em}
+.prix small{font:600 1.1rem Barlow,sans-serif;letter-spacing:0;margin-left:.4rem}
+.raison{font-weight:600;font-size:1.15rem}
+.detail{margin-top:.25rem!important}
+.go{display:block;text-align:center;text-decoration:none;background:var(--encre);color:#fff;font-weight:600;font-size:1.15rem;padding:.95rem;border-radius:.4rem;margin-top:1.1rem}
+main{padding:0 1.25rem calc(2rem + env(safe-area-inset-bottom))}
+.etat{padding:.8rem 0;color:var(--gris);display:flex;gap:1rem;justify-content:space-between;align-items:center;border-bottom:1px solid var(--trait)}
+.lien{background:none;border:0;padding:.6rem 0;font-weight:600;text-decoration:underline;text-underline-offset:.2em;white-space:nowrap}
+.avis{color:var(--alerte);font-weight:500;margin:.8rem 0}
+ul{list-style:none;margin:0;padding:0}
+.st{display:grid;grid-template-columns:1fr auto;gap:0 1rem;padding:.9rem 0;border-bottom:1px solid var(--trait)}
+.st a{color:inherit;font-weight:600}
+.st .p{font:700 1.9rem/1 "Barlow Condensed",sans-serif;font-variant-numeric:tabular-nums;text-align:right}
+.st .p sup{font-size:.6em;line-height:0}
+.st small{color:var(--gris);font-size:.95rem}
+.st .d{text-align:right}
+.vieux{color:var(--alerte)!important}
+details{border-bottom:1px solid var(--trait)}
+summary{padding:1rem 0;font-weight:600;cursor:pointer}
+h2{font-size:1.0625rem;font-weight:600;margin:1.4rem 0 .4rem}
+.ligne{display:flex;gap:.6rem;margin:.5rem 0;align-items:center}
+input{width:100%;min-width:0;background:var(--champ);border:1px solid var(--trait);border-radius:.4rem;padding:.65rem .75rem;font-size:1rem}
+.b{border:1px solid currentColor;background:none;border-radius:.4rem;padding:.65rem .9rem;font-weight:600;white-space:nowrap}
+.deux{display:grid;grid-template-columns:1fr 1fr;gap:.8rem}
+label span{display:block;margin-bottom:.25rem}
+.res{display:flex;justify-content:space-between;gap:1rem;align-items:center;padding:.7rem 0;border-bottom:1px solid var(--trait)}
+.note{color:var(--gris);font-size:.95rem}
+</style>
+</head>
+<body>
+<div class="page">
+<header class="totem" id="totem" aria-live="polite"><p class="raison">Je cherche les prix du gazole…</p></header>
+<main>
+  <div class="etat"><span id="etat">Recherche de ta position…</span><button class="lien" id="maj">Actualiser</button></div>
+  <p class="avis" id="avis" hidden></p>
+  <ul id="liste"></ul>
+  <details id="reglages">
+    <summary>Mes stations et ma voiture</summary>
+    <h2>Mes stations</h2>
+    <div id="mes"></div>
+    <h2>Ajouter une station</h2>
+    <form class="ligne" id="cherche"><input id="q" aria-label="Commune ou code postal" placeholder="Commune ou code postal" autocomplete="off"><button class="b">Chercher</button></form>
+    <button class="lien" id="autour">Chercher à moins de 10 km de moi</button>
+    <div id="resultats" aria-live="polite"></div>
+    <h2>Ma voiture</h2>
+    <div class="deux">
+      <label><span>Litres aux 100 km</span><input id="conso" inputmode="decimal"></label>
+      <label><span>Litres par plein</span><input id="plein" inputmode="decimal"></label>
+    </div>
+    <p class="note">Tes stations et ces réglages restent dans ce téléphone. Le classement compte le prix du plein et le gazole de l'aller-retour. Les distances sont estimées, sans tenir compte du trafic.</p>
+  </details>
+  <p class="note">Prix officiels déclarés par les stations : <a href="https://www.prix-carburants.gouv.fr/" style="color:inherit">prix-carburants.gouv.fr</a></p>
+</main>
+</div>
+<script>
+const API='https://data.economie.gouv.fr/api/explore/v2.1/catalog/datasets/prix-des-carburants-en-france-flux-instantane-v2/records';
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const lire=(k,d)=>{try{return JSON.parse(localStorage.getItem('plein.'+k))??d}catch{return d}};
+const ecrire=(k,v)=>{try{localStorage.setItem('plein.'+k,JSON.stringify(v))}catch{}};
+const nb=(n,d)=>n.toFixed(d).replace('.',',');
+
+// Premier lancement : la liste peut arriver par le lien (#s=id~nom|id~nom). Elle n'est ni dans la page ni envoyée au serveur.
+function depuisLien(){
+  try{
+    const m=location.hash.match(/^#s=(.+)$/); if(!m) return [];
+    return decodeURIComponent(m[1]).split('|').map(x=>{const i=x.indexOf('~');return{id:x.slice(0,i),nom:x.slice(i+1).slice(0,60)}}).filter(s=>/^\d{7,8}$/.test(s.id)).slice(0,12);
+  }catch{return []}
+}
+let stations=lire('stations',null);
+if(!stations){stations=depuisLien(); if(stations.length) ecrire('stations',stations)}
+let auto=lire('auto',{conso:6,plein:40}), releve=lire('releve',null), pos=null, erreurPrix='', charge=false;
+
+async function api(where,limit=50){
+  const r=await fetch(API+'?'+new URLSearchParams({where,limit}),{cache:'no-store',signal:AbortSignal.timeout?.(15000)});
+  if(!r.ok) throw Object.assign(new Error('HTTP '+r.status),{status:r.status});
+  return (await r.json()).results.map(norme);
+}
+function norme(r){
+  const g=r.geom||{}, div=v=>v==null?null:(Math.abs(+v)>200?+v/1e5:+v);
+  return{id:String(r.id),adresse:r.adresse||'',ville:r.ville||'',lat:g.lat??div(r.latitude),lon:g.lon??div(r.longitude),
+    prix:r.gazole_prix?+r.gazole_prix:null,maj:r.gazole_maj||null,rupture:!!r.gazole_rupture_type};
+}
+async function parIds(ids){
+  try{return await api(`id in (${ids.join(',')})`)}
+  catch(e){if(e.status!==400) throw e; return api(`id in (${ids.map(i=>`"${i}"`).join(',')})`)}
+}
+async function chargerPrix(){
+  if(!stations.length) return afficher();
+  charge=true;
+  try{
+    const res=await parIds(stations.map(s=>s.id));
+    releve={quand:Date.now(),st:Object.fromEntries(res.map(r=>[r.id,r]))};
+    ecrire('releve',releve); erreurPrix='';
+  }catch(e){erreurPrix=releve?'Prix du jour injoignables. Voici les derniers enregistrés, relevés le '+new Date(releve.quand).toLocaleString('fr-FR',{day:'numeric',month:'long',hour:'2-digit',minute:'2-digit'})+'.':'Les prix officiels ne répondent pas. Vérifie ta connexion, puis touche Actualiser.'}
+  charge=false; afficher();
+}
+function localiser(){
+  return new Promise(ok=>{
+    if(!navigator.geolocation){pos={err:1};afficher();return ok()}
+    navigator.geolocation.getCurrentPosition(p=>{pos={lat:p.coords.latitude,lon:p.coords.longitude};afficher();ok()},
+      e=>{if(!pos?.lat)pos={err:e.code};afficher();ok()},{enableHighAccuracy:false,timeout:12000,maximumAge:120000});
+  });
+}
+// Vol d'oiseau majoré de 30 % pour approcher la distance par la route
+function km(s){
+  if(!pos?.lat||s.lat==null) return null;
+  const r=Math.PI/180,a=Math.sin((s.lat-pos.lat)*r/2)**2+Math.cos(pos.lat*r)*Math.cos(s.lat*r)*Math.sin((s.lon-pos.lon)*r/2)**2;
+  return 12742*Math.asin(Math.sqrt(a))*1.3;
+}
+function prixHtml(p){const t=p.toFixed(3);return t.slice(0,4).replace('.',',')+'<sup>'+t[4]+'</sup>'}
+function jours(maj){ if(!maj) return null; const j=d=>Date.UTC(d.getFullYear(),d.getMonth(),d.getDate()); return Math.max(0,Math.round((j(new Date())-j(new Date(maj)))/864e5)) }
+function age(s){const n=jours(s.maj);return n==null?'':n===0?"prix d'aujourd'hui":n===1?"prix d'hier":`prix d'il y a ${n} jours`}
+const kmTxt=d=>d==null?'':d<1?'moins de 1 km':'environ '+nb(d,d<10?1:0)+' km';
+const route=s=>`https://www.google.com/maps/dir/?api=1&destination=${s.lat},${s.lon}`;
+
+function classer(){
+  const tous=stations.map(s=>{const r=releve?.st[s.id]||{};const x={...r,...s};x.km=km(x);x.ok=!!x.prix&&!x.rupture;
+    x.cout=x.ok?x.prix*(auto.plein+(x.km??0)*2*auto.conso/100):Infinity;return x});
+  return tous.sort((a,b)=>a.cout-b.cout);
+}
+function afficher(){
+  const l=classer(), top=l[0], T=$('totem');
+  $('etat').textContent=pos==null?'Recherche de ta position…':pos.lat?'Classé depuis ta position':'Classé au prix seul, position inconnue';
+  const avis=erreurPrix||(pos?.err===1?'Autorise la localisation pour ce site dans ton navigateur : le trajet sera compté.':'');
+  $('avis').hidden=!avis; $('avis').textContent=avis;
+  if(!stations.length){T.innerHTML='<h1>Choisis tes stations</h1><p class="detail">Ajoute celles où tu vas d’habitude, juste en dessous.</p>';$('reglages').open=true}
+  else if(!top.ok){T.innerHTML=charge||(!releve&&!erreurPrix)?'<p class="raison">Je cherche les prix du gazole…</p>':`<h1>${releve?'Pas de gazole annoncé':'Prix indisponibles'}</h1><p class="detail">${releve?'Aucune de tes stations ne déclare de prix en ce moment.':'Touche Actualiser pour réessayer.'}</p>`}
+  else{
+    const sec=l[1]?.ok?l[1]:null, e=sec?sec.cout-top.cout:0, trajet=pos?.lat?', trajet compris':'';
+    const raison=!sec?'La seule de tes stations avec un prix':e<.2?`Quasi à égalité avec ${esc(sec.nom)}`:`${nb(e,2)} € de moins sur le plein que ${esc(sec.nom)}${trajet}`;
+    const n=jours(top.maj);
+    T.innerHTML=`<p>Va faire le plein à</p><h1>${esc(top.nom)}</h1><p class="prix">${prixHtml(top.prix)}<small>€ le litre</small></p><p class="raison">${raison}</p><p class="detail">${[kmTxt(top.km),age(top)].filter(Boolean).join(', ')}${n>7?'. Il a pu changer depuis':''}</p>${top.lat!=null?`<a class="go" href="${route(top)}">Lancer l'itinéraire</a>`:''}`;
+  }
+  $('liste').innerHTML=(top?.ok?l.slice(1):releve?l:[]).map(s=>`<li class="st"><span>${s.lat!=null?`<a href="${route(s)}">${esc(s.nom)}</a>`:esc(s.nom)}</span><span class="p">${s.ok?prixHtml(s.prix):'–'}</span><small class="${jours(s.maj)>7?'vieux':''}">${s.rupture?'gazole en rupture':s.ok?[kmTxt(s.km),age(s)].filter(Boolean).join(', '):'aucun prix déclaré'}</small><small class="d">${s.ok&&top.ok?'+'+nb(s.cout-top.cout,2)+' € le plein':''}</small></li>`).join('');
+}
+function afficherMes(){
+  $('mes').innerHTML=stations.map((s,i)=>`<div class="ligne"><input data-nom="${i}" value="${esc(s.nom)}" aria-label="Nom de la station" maxlength="60"><button class="b" data-ret="${i}" aria-label="Retirer ${esc(s.nom)}">Retirer</button></div>`).join('')||'<p class="note">Aucune station pour le moment.</p>';
+}
+$('mes').addEventListener('change',e=>{const i=e.target.dataset.nom;if(i==null)return;stations[i].nom=e.target.value.trim()||stations[i].nom;ecrire('stations',stations);afficherMes();afficher()});
+$('mes').addEventListener('click',e=>{const i=e.target.dataset.ret;if(i==null)return;stations.splice(i,1);ecrire('stations',stations);afficherMes();afficher()});
+let trouves=[];
+async function chercher(where,vide){
+  $('resultats').innerHTML='<p class="note">Recherche…</p>';
+  try{
+    trouves=(await api(where)).filter(r=>r.prix).sort((a,b)=>a.prix-b.prix);
+    $('resultats').innerHTML=trouves.length?trouves.map((r,i)=>`<div class="res"><span>${esc(r.adresse)}<br><small class="note">${esc(r.ville)}, ${nb(r.prix,3)} €</small></span><button class="b" data-aj="${i}" ${stations.some(s=>s.id===r.id)?'disabled':''}>${stations.some(s=>s.id===r.id)?'Ajoutée':'Ajouter'}</button></div>`).join('')+'<p class="note">Les données officielles ne donnent pas la marque. Tu peux renommer la station une fois ajoutée.</p>':`<p class="note">${vide}</p>`;
+  }catch{$('resultats').innerHTML='<p class="avis">La recherche n’a pas abouti. Vérifie ta connexion et recommence.</p>'}
+}
+$('resultats').addEventListener('click',e=>{const i=e.target.dataset.aj;if(i==null)return;const r=trouves[i];
+  stations.push({id:r.id,nom:`${r.adresse}, ${r.ville}`.slice(0,60)});ecrire('stations',stations);
+  releve=releve||{quand:Date.now(),st:{}};releve.st[r.id]=r;ecrire('releve',releve);
+  e.target.textContent='Ajoutée';e.target.disabled=true;afficherMes();afficher()});
+$('cherche').addEventListener('submit',e=>{e.preventDefault();const q=$('q').value.trim().replace(/["\\]/g,'');if(!q)return;
+  chercher(/^\d{5}$/.test(q)?`cp="${q}"`:`search(ville,"${q}")`,'Aucune station avec du gazole ici. Essaie le code postal.')});
+$('autour').addEventListener('click',async()=>{if(!pos?.lat)await localiser();
+  pos?.lat?chercher(`within_distance(geom,geom'POINT(${pos.lon} ${pos.lat})',10km)`,'Aucune station avec du gazole à moins de 10 km.'):$('resultats').innerHTML='<p class="avis">Ta position est inconnue. Autorise la localisation, ou cherche par commune.</p>'});
+for(const k of['conso','plein']){$(k).value=String(auto[k]).replace('.',',');$(k).addEventListener('change',()=>{const v=parseFloat($(k).value.replace(',','.'));if(v>0&&v<=200)auto[k]=v;$(k).value=String(auto[k]).replace('.',',');ecrire('auto',auto);afficher()})}
+let dernier=Date.now();
+const actualiser=()=>{dernier=Date.now();return Promise.all([chargerPrix(),localiser()])};
+$('maj').addEventListener('click',async()=>{$('maj').disabled=true;$('maj').textContent='Un instant…';await actualiser();$('maj').disabled=false;$('maj').textContent='Actualiser'});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&Date.now()-dernier>3e5)actualiser()});
+afficherMes();afficher();actualiser();
+</script>
+</body>
+</html>
