@@ -1,5 +1,5 @@
 // Garde l'appli et les cartes téléchargées sur le téléphone, pour marcher sans réseau.
-const APPLI = "sente-appli-2", TUILES = "sente-tuiles";
+const APPLI = "sente-appli-3", TUILES = "sente-tuiles";
 const FICHIERS = ["./", "index.html", "manifest.webmanifest", "icone-192.png", "icone-512.png", "lib/maplibre-gl.js", "lib/maplibre-gl.css", "lib/barlow-500.woff2", "lib/barlow-700.woff2"];
 self.addEventListener("install", e => e.waitUntil(caches.open(APPLI).then(c => c.addAll(FICHIERS)).then(() => self.skipWaiting())));
 self.addEventListener("activate", e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(n => n.startsWith("sente-appli") && n !== APPLI).map(n => caches.delete(n)))).then(() => self.clients.claim())));

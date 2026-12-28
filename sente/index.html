@@ -150,6 +150,9 @@ const dort = ms => new Promise(r => setTimeout(r, ms));
 const lit = (k, d) => { try { return JSON.parse(localStorage.getItem("sente-" + k)) ?? d; } catch { return d; } };
 const ecrit = (k, v) => { try { localStorage.setItem("sente-" + k, JSON.stringify(v)); return true; } catch { return false; } };
 
+/* Dans l'appli Android, SenteNatif donne le GPS, la voix, les notifications et les fichiers, même écran éteint. */
+const N = window.SenteNatif || null, SITE = "https://reiseb37.github.io/AppsIA/sente/";
+
 /* ---------- Réglages ---------- */
 const SPORTS = { vtt: "VTT", rando: "Rando", course: "Course" };
 const ICO = {
@@ -157,7 +160,7 @@ const ICO = {
   rando: '<circle cx="12" cy="4" r="1.800"/><path d="m12 8-2 6 3 3v5M10 14l-3 8M12 8l4 4M18 10v12"/>',
   course: '<circle cx="15" cy="4" r="1.800"/><path d="m13 8-3 5 4 3-1 6M10 13l-2 4H4M13 8l3 4h3M13 8 9 7l-2 3"/>'
 };
-const R = Object.assign({ sport: "vtt", type: "boucle", km: { vtt: 25, rando: 10, course: 10 }, niv: "moyen", bit: "evite", voix: true, nuit: false, fond: "plan", cad: false, bal: false, vVtt: 14, vRando: 4.5, aCourse: 6.5 }, lit("reglages", {}));
+const R = Object.assign({ sport: "vtt", type: "boucle", km: { vtt: 25, rando: 10, course: 10 }, niv: "moyen", bit: "evite", voix: true, notif: true, ecran: true, nuit: false, fond: "plan", cad: false, bal: false, vVtt: 14, vRando: 4.5, aCourse: 6.5 }, lit("reglages", {}));
 const garde = () => ecrit("reglages", R);
 let blocs = lit("blocs", []);   // passages bloqués [{p:[lon,lat],d}]
 
@@ -396,6 +399,7 @@ let moi = null, dep = null, arr = null, dir = null, gpsErr = "", essaiOn = false
 const departPt = () => dep ? dep.p : moi && moi.p;
 let premiere = true, veilleGps = null;
 function gps() {
+  if (N) return N.gps();
   if (!navigator.geolocation) { gpsErr = "Ce navigateur ne donne pas la position."; return; }
   if (veilleGps !== null) navigator.geolocation.clearWatch(veilleGps);
   veilleGps = navigator.geolocation.watchPosition(g => { gpsErr = ""; if (!essaiOn) position({ p: [g.coords.longitude, g.coords.latitude], acc: g.coords.accuracy, v: g.coords.speed, cap: g.coords.heading, alt: g.coords.altitude, t: Date.now() }); },
@@ -409,6 +413,12 @@ function position(p) {
   if (S) return suivre(p);
   if (!dep && !T) { if (premiere) { premiere = false; M?.jumpTo({ center: p.p, zoom: 13 }); vueBoucle(); } mDep ? mDep.setLngLat(p.p) : pret.then(dessine); mAn?.setLngLat(p.p); }
 }
+
+window.natifPos = (lon, lat, acc, v, c, alt, t) => { gpsErr = ""; if (!essaiOn) position({ p: [lon, lat], acc, v, cap: c, alt, t }); };
+window.natifErreur = x => { gpsErr = x; toast(x, 6000); };
+window.natifGpx = (texte, nom) => { if (S) toast("Termine d'abord ta sortie."); else importe(texte, nom); };
+/** Bouton retour d'Android : vrai si l'appli s'en est servie */
+window.natifRetour = () => { if (vise) { vise = null; $("vise").hidden = true; $("prep").hidden = false; anneau(); } else if (!$("pan").hidden) ferme(); else if (!$("fiche").hidden) $("fx").onclick(); else return false; return true; };
 
 /* ---------- Anneau de direction ---------- */
 let mAn;
@@ -569,12 +579,14 @@ function gpxDe(t) {
 }
 const nomF = t => (t.nom.normalize("NFD").replace(/[^\w -]/g, "").trim().replace(/\s+/g, "-") || "trace") + ".gpx";
 $("gpx").onclick = async () => {
+  if (N) return N.fichier(nomF(T), gpxDe(T));
   const f = new File([gpxDe(T)], nomF(T), { type: "application/gpx+xml" }), a = document.createElement("a"); a.href = URL.createObjectURL(f); a.download = f.name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); toast("GPX enregistré dans Téléchargements");
 };
 $("part").onclick = async () => {   // départ et arrivée masqués sur 150 m
   const L = T.cum.at(-1); if (L < 600) return toast("Tracé trop court pour être partagé.");
   let q = tranche(T, 150, L - 150), eps = 4; q = simplifie(q, eps); while (q.length > 700) q = simplifie(q, eps *= 1.6);
-  const u = location.origin + location.pathname + "#t=" + encodeURIComponent(encode(q, 1e5)) + "&s=" + T.sport + "&n=" + encodeURIComponent(T.nom.slice(0, 60));
+  const u = (N ? SITE : location.origin + location.pathname) + "#t=" + encodeURIComponent(encode(q, 1e5)) + "&s=" + T.sport + "&n=" + encodeURIComponent(T.nom.slice(0, 60));
+  if (N) return N.partage(`${T.nom} (${SPORTS[T.sport]}, ${fr(L / 1000, 1)} km) ${u}`);
   try { if (navigator.share) await navigator.share({ title: T.nom, text: `${T.nom} (${SPORTS[T.sport]}, ${fr(L / 1000, 1)} km)`, url: u }); else { await navigator.clipboard.writeText(u); toast("Lien copié. Les 150 premiers et derniers mètres sont masqués."); } } catch (e) { if (e.name !== "AbortError") toast("Le partage n'a pas marché. Utilise le fichier GPX."); }
 };
 function simplifie(p, eps) { const ok = new Uint8Array(p.length); ok[0] = ok[p.length - 1] = 1; const f = [[0, p.length - 1]]; while (f.length) { const [a, b] = f.pop(); let m = eps, k = 0; for (let i = a + 1; i < b; i++) { const d = surSeg(p[i], p[a], p[b])[0]; if (d > m) { m = d; k = i; } } if (k) { ok[k] = 1; f.push([a, k], [k, b]); } } return p.filter((_, i) => ok[i]); }
@@ -586,13 +598,15 @@ function virages(t) {
   out.push({ i: t.pts.length - 1, t: 4, x: "Arrivée." }); t.cues = out; return monter(t);
 }
 $("fichier").onchange = async e => {
-  const f = e.target.files[0]; e.target.value = ""; if (!f) return;
-  try { const x = new DOMParser().parseFromString(await f.text(), "text/xml"), P = [...x.getElementsByTagNameNS("*", "trkpt")], Q = P.length ? P : [...x.getElementsByTagNameNS("*", "rtept")]; let q = Q.map(p => [+p.getAttribute("lon"), +p.getAttribute("lat"), parseFloat(p.getElementsByTagNameNS("*", "ele")[0]?.textContent)]).filter(p => isFinite(p[0]) && isFinite(p[1]));
+  const f = e.target.files[0]; if (!f) return; const texte = await f.text(); e.target.value = ""; importe(texte, f.name);
+};
+function importe(texte, fnom) {
+  try { const x = new DOMParser().parseFromString(texte, "text/xml"), P = [...x.getElementsByTagNameNS("*", "trkpt")], Q = P.length ? P : [...x.getElementsByTagNameNS("*", "rtept")]; let q = Q.map(p => [+p.getAttribute("lon"), +p.getAttribute("lat"), parseFloat(p.getElementsByTagNameNS("*", "ele")[0]?.textContent)]).filter(p => isFinite(p[0]) && isFinite(p[1]));
     if (q.length < 2) throw 0;
     const c = cumul(q), L = c.at(-1), alt = []; if (q.every(p => isFinite(p[2]))) for (let d = 0; d <= L; d += 30) alt.push(q[indice(c, d)][2]);
-    ferme(); retourPan = null; ouvreTrace(virages(monter({ pts: simplifie(q.map(p => [p[0], p[1]]), 2), alt, sport: R.sport, nom: (x.getElementsByTagNameNS("*", "name")[0]?.textContent || f.name.replace(/\.gpx$/i, "")).slice(0, 80), imp: true })));
+    ferme(); retourPan = null; ouvreTrace(virages(monter({ pts: simplifie(q.map(p => [p[0], p[1]]), 2), alt, sport: R.sport, nom: (x.getElementsByTagNameNS("*", "name")[0]?.textContent || fnom.replace(/\.gpx$/i, "")).slice(0, 80), imp: true })));
   } catch { toast("Ce fichier n'est pas un GPX lisible.", 5000); }
-};
+}
 
 /* ---------- Carte hors réseau ---------- */
 function tuiles(t) {
@@ -612,13 +626,15 @@ $("hors").onclick = async () => {
 /* ---------- Guidage et enregistrement ---------- */
 let S = null, suit = true, nordFixe = null, verrou = null;
 const FLECHE = t => { const d = { 9: "M8 21V13L17 5M10 5h7v7", 10: "M7 21V10a3 3 0 0 1 3-3h9M15 3l4 4-4 4", 11: "M7 21V5l10 11M17 9v7h-7", 12: "M7 21V9a5 5 0 0 1 10 0v9M13 14l4 4 4-4" }, g = { 16: 9, 15: 10, 14: 11, 13: 12 }, m = { 18: 9, 20: 10, 19: 16, 21: 15, 23: 9, 24: 16, 37: 9, 38: 16 }; t = m[t] || t; if (t >= 4 && t <= 6) return '<path d="M6 21V4h11l-3 4 3 4H6"/>'; if (t === 26 || t === 27) return '<circle cx="12" cy="10" r="4"/><path d="M12 21v-7M16 10h5"/>'; return d[t] ? `<path d="${d[t]}"/>` : g[t] ? `<path transform="matrix(-1 0 0 1 24 0)" d="${d[g[t]]}"/>` : '<path d="M12 21V4M6 10l6-6 6 6"/>'; };
-function parle(x) { if (!R.voix || !("speechSynthesis" in window)) return; const u = new SpeechSynthesisUtterance(x); u.lang = "fr-FR"; const v = speechSynthesis.getVoices().find(v => /^fr/i.test(v.lang)); if (v) u.voice = v; speechSynthesis.cancel(); speechSynthesis.speak(u); }
-async function eveille() { try { verrou = await navigator.wakeLock?.request("screen"); } catch {} }
-document.addEventListener("visibilitychange", () => { if (S && !document.hidden) { eveille(); if (S.cache && Date.now() - S.cache > 20000 && !essaiOn) toast("L'écran était éteint : le tracé a pu être coupé pendant ce temps.", 5000); } else if (S) S.cache = Date.now(); });
+function vibre(m) { N ? N.vibre(Array.isArray(m) ? 500 : m) : navigator.vibrate?.(m); }
+function avise(titre, texte) { if (N && R.notif) N.avis(titre, texte); }
+function parle(x) { if (R.voix && N) return N.dis(x); if (!R.voix || !("speechSynthesis" in window)) return; const u = new SpeechSynthesisUtterance(x); u.lang = "fr-FR"; const v = speechSynthesis.getVoices().find(v => /^fr/i.test(v.lang)); if (v) u.voice = v; speechSynthesis.cancel(); speechSynthesis.speak(u); }
+async function eveille() { if (N) return; try { verrou = await navigator.wakeLock?.request("screen"); } catch {} }
+document.addEventListener("visibilitychange", () => { if (S && !document.hidden) { eveille(); if (S.cache && Date.now() - S.cache > 20000 && !essaiOn && !N) toast("L'écran était éteint : le tracé a pu être coupé pendant ce temps.", 5000); } else if (S) S.cache = Date.now(); });
 function demarre(essai) {
   if (!essai && !moi) { gps(); return toast(gpsErr || "Je cherche ta position, réessaie dans un instant."); }
   S = { t0: Date.now(), d: 0, pts: [], h: [], alt: [], prog: 0, base: 0, dit: {}, hors: 0, dernH: null, sport: T?.sport || R.sport, essai }; if (T) T = monter({ ...T, cues: T.cues.map(c => ({ ...c })) });
-  suit = true; nordFixe ??= S.sport !== "vtt"; if (mCur) { mCur.remove(); mCur = null; } montre("nav"); dessine(); $("bnord").classList.toggle("on", !nordFixe); $("bmoi").classList.add("on"); $("fin").textContent = essai ? "Arrêter l'essai" : "Terminer"; $("bloque").hidden = !T; if (!essai) eveille(); parle(T ? "C'est parti. " + (T.cues[0]?.x || "") : "Enregistrement démarré.");
+  suit = true; nordFixe ??= S.sport !== "vtt"; if (mCur) { mCur.remove(); mCur = null; } montre("nav"); dessine(); $("bnord").classList.toggle("on", !nordFixe); $("bmoi").classList.add("on"); $("fin").textContent = essai ? "Arrêter l'essai" : "Terminer"; $("bloque").hidden = !T; if (!essai) eveille(); N?.guide(true, R.ecran, T ? T.nom : "Enregistrement en cours"); parle(T ? "C'est parti. " + (T.cues[0]?.x || "") : "Enregistrement démarré.");
   M.jumpTo({ zoom: S.sport === "vtt" ? 16 : 16.6, center: essai ? T.pts[0].slice(0, 2) : moi.p }); if (moi && !essai) suivre(moi); S.tic = setInterval(gros, 1000); gros();
 }
 $("partir").onclick = () => demarre(false); $("libre").onclick = () => { T = null; demarre(false); };
@@ -638,13 +654,13 @@ function guide(p) {
   let [e, d] = cherche(s.prog - 60, s.prog + 250); const lim = 28 + Math.min(p.acc || 0, 25);
   if (e > lim) { const [e2, d2] = cherche(0, L); if (e2 < lim && (e2 < e * .5)) { e = e2; d = d2; s.dit = {}; } }
   s.ecart = e;
-  if (e > lim) { s.hors++; if (s.hors === 3) { navigator.vibrate?.([200, 100, 200]); parle("Tu t'éloignes du tracé."); } if (s.hors >= 3) { $("virage").classList.add("hors"); $("vic").innerHTML = '<path d="M12 3 2 20h20zM12 9v5M12 17v.01"/>'; $("vdist").textContent = metres(e); $("vtxt").textContent = "Tu es hors du tracé"; $("vre").hidden = false; } return; }
+  if (e > lim) { s.hors++; if (s.hors === 3) { vibre([200, 100, 200]); avise("Hors du tracé", "Tu es à " + metres(e) + " du tracé"); parle("Tu t'éloignes du tracé."); } if (s.hors >= 3) { $("virage").classList.add("hors"); $("vic").innerHTML = '<path d="M12 3 2 20h20zM12 9v5M12 17v.01"/>'; $("vdist").textContent = metres(e); $("vtxt").textContent = "Tu es hors du tracé"; $("vre").hidden = false; } return; }
   if (s.hors >= 3) parle("Tu es revenu sur le tracé."); s.hors = 0; $("virage").classList.remove("hors"); $("vre").hidden = true; s.prog = d;
-  const reste = L - d; if (reste < 25 && d > L * .8) { $("vic").innerHTML = FLECHE(4); $("vdist").textContent = "Arrivée"; $("vtxt").textContent = "Bravo, c'est bouclé."; if (!s.dit.fin) { s.dit.fin = 1; parle("Tu es arrivé. Bravo !"); navigator.vibrate?.(400); } return; }
+  const reste = L - d; if (reste < 25 && d > L * .8) { $("vic").innerHTML = FLECHE(4); $("vdist").textContent = "Arrivée"; $("vtxt").textContent = "Bravo, c'est bouclé."; if (!s.dit.fin) { s.dit.fin = 1; parle("Tu es arrivé. Bravo !"); avise("Arrivée", "Bravo, c'est bouclé."); vibre(400); } return; }
   const k = t.cues.findIndex(c => c.d > d + 4 && c.t !== 8 && c.t !== 7 && c.t > 3), c = t.cues[k]; if (!c) { $("vic").innerHTML = FLECHE(8); $("vdist").textContent = metres(reste); $("vtxt").textContent = "Continue tout droit"; return; }
   const dd = c.d - d; $("vic").innerHTML = FLECHE(c.t); $("vdist").textContent = metres(dd); $("vtxt").textContent = c.x;
   const vite = s.sport === "vtt", loin = vite ? 150 : 70, pres = vite ? 35 : 18;
-  if (dd < pres && !s.dit["p" + k]) { s.dit["p" + k] = s.dit["l" + k] = 1; navigator.vibrate?.(120); parle(c.x); } else if (dd < loin && dd > pres * 1.6 && !s.dit["l" + k]) { s.dit["l" + k] = 1; parle("Dans " + Math.round(dd / 10) * 10 + " mètres, " + c.x.charAt(0).toLowerCase() + c.x.slice(1)); }
+  if (dd < pres && !s.dit["p" + k]) { s.dit["p" + k] = s.dit["l" + k] = 1; vibre(120); avise("Maintenant", c.x); parle(c.x); } else if (dd < loin && dd > pres * 1.6 && !s.dit["l" + k]) { s.dit["l" + k] = 1; avise("Dans " + metres(dd), c.x); parle("Dans " + Math.round(dd / 10) * 10 + " mètres, " + c.x.charAt(0).toLowerCase() + c.x.slice(1)); }
   const x = (t.dout || []).findIndex(o => o.a - d > 0 && o.a - d < loin); if (x >= 0 && !s.dit["x" + x]) { s.dit["x" + x] = 1; toast("Bientôt un passage à vérifier : regarde les panneaux.", 6000); }
 }
 function gros() {
@@ -669,7 +685,7 @@ $("vre").onclick = async () => {   // retour vers la suite du tracé, sans repas
 };
 $("fin").onclick = () => {
   if (!S.essai && !S.sur) { S.sur = 1; $("fin").textContent = "Appuie encore pour finir"; setTimeout(() => { if (S) { S.sur = 0; $("fin").textContent = "Terminer"; } }, 3500); return; }
-  const s = S; clearInterval(s.tic); clearInterval(s.auto); S = null; verrou?.release().catch(() => {}); verrou = null; window.speechSynthesis?.cancel(); $("bmoi").classList.remove("on"); $("virage").classList.remove("hors"); M.getSource("fait")?.setData(FC([])); M.easeTo({ bearing: 0, duration: 200 });
+  const s = S; clearInterval(s.tic); clearInterval(s.auto); S = null; N?.guide(false, false, ""); if (N) N.tais(); verrou?.release().catch(() => {}); verrou = null; window.speechSynthesis?.cancel(); $("bmoi").classList.remove("on"); $("virage").classList.remove("hors"); M.getSource("fait")?.setData(FC([])); M.easeTo({ bearing: 0, duration: 200 });
   if (s.essai) { s.fini(); return ouvreTrace(T); }
   localStorage.removeItem("sente-encours"); finir({ pts: s.pts, h: s.h, alt: s.alt, d: s.d, date: s.t0, sport: s.sport, s: (Date.now() - s.t0) / 1000 });
 };
@@ -691,7 +707,8 @@ $("bliste").onclick = function liste() {
   $("pcorps").querySelector("ul").onclick = e => { const b = e.target.closest("button"); if (!b) return; if (b.dataset.o) { const s = sorties.find(x => x.id == b.dataset.o); $("pan").hidden = true; retourPan = null; ouvreTrace(deplie(s)); } else if (!b.dataset.ok) { b.dataset.ok = 1; b.textContent = "Sûr ?"; } else { sorties = sorties.filter(x => x.id != b.dataset.s); ecrit("sorties", sorties); liste(); } };
 };
 $("breg").onclick = () => {
-  ouvre("Réglages", `<label class="ligne">Consignes vocales<input type="checkbox" id="cvoix" style="width:26px;height:26px" ${R.voix ? "checked" : ""}></label><h3>Ton rythme sur le plat</h3><label class="ligne">VTT, en km/h<input type="number" id="r1" min="5" max="40" step="0.5" inputmode="decimal" value="${R.vVtt}"></label><label class="ligne">Rando, en km/h<input type="number" id="r2" min="1" max="8" step="0.1" inputmode="decimal" value="${R.vRando}"></label><label class="ligne">Course, en minutes par km (6,5 = 6'30)<input type="number" id="r3" min="3" max="12" step="0.1" inputmode="decimal" value="${R.aCourse}"></label><p class="note">La montée s'ajoute au calcul : 100 m de dénivelé comptent comme 1 km de plus à pied.</p><h3>Passages bloqués</h3><div class="ligne"><span>${blocs.length ? blocs.length + (blocs.length > 1 ? " signalés, évités" : " signalé, évité") + " dans les calculs" : "Aucun pour l'instant"}</span>${blocs.length ? '<button class="mini" id="vb">Tout effacer</button>' : ""}</div><h3>Tes données</h3><p class="note">Tes sorties restent dans ce navigateur : les effacer du navigateur les supprime. Le départ, l'arrivée et le tracé partent vers des services publics pour les calculs : itinéraire et sol (OpenStreetMap Allemagne, FOSSGIS), adresses et cadastre (IGN), météo (Open-Meteo). Itinéraires © contributeurs OpenStreetMap.</p>`);
+  ouvre("Réglages", `<label class="ligne">Consignes vocales<input type="checkbox" id="cvoix" style="width:26px;height:26px" ${R.voix ? "checked" : ""}></label>${N ? `<label class="ligne">Virages en notification, pour la montre<input type="checkbox" id="cnotif" style="width:26px;height:26px" ${R.notif ? "checked" : ""}></label><label class="ligne">Garder l'écran allumé en sortie<input type="checkbox" id="cecran" style="width:26px;height:26px" ${R.ecran ? "checked" : ""}></label>` : ""}<h3>Ton rythme sur le plat</h3><label class="ligne">VTT, en km/h<input type="number" id="r1" min="5" max="40" step="0.5" inputmode="decimal" value="${R.vVtt}"></label><label class="ligne">Rando, en km/h<input type="number" id="r2" min="1" max="8" step="0.1" inputmode="decimal" value="${R.vRando}"></label><label class="ligne">Course, en minutes par km (6,5 = 6'30)<input type="number" id="r3" min="3" max="12" step="0.1" inputmode="decimal" value="${R.aCourse}"></label><p class="note">La montée s'ajoute au calcul : 100 m de dénivelé comptent comme 1 km de plus à pied.</p><h3>Passages bloqués</h3><div class="ligne"><span>${blocs.length ? blocs.length + (blocs.length > 1 ? " signalés, évités" : " signalé, évité") + " dans les calculs" : "Aucun pour l'instant"}</span>${blocs.length ? '<button class="mini" id="vb">Tout effacer</button>' : ""}</div><h3>Tes données</h3><p class="note">${N ? "Tes sorties restent dans l'appli : la désinstaller les supprime." : "Tes sorties restent dans ce navigateur : les effacer du navigateur les supprime."} Le départ, l'arrivée et le tracé partent vers des services publics pour les calculs : itinéraire et sol (OpenStreetMap Allemagne, FOSSGIS), adresses et cadastre (IGN), météo (Open-Meteo). Itinéraires © contributeurs OpenStreetMap.</p>`);
+  for (const [i, k] of [["cnotif", "notif"], ["cecran", "ecran"]]) if ($(i)) $(i).onchange = e => { R[k] = e.target.checked; garde(); };
   $("cvoix").onchange = e => { R.voix = e.target.checked; garde(); };
   for (const [i, k] of [["r1", "vVtt"], ["r2", "vRando"], ["r3", "aCourse"]]) $(i).onchange = e => { const v = parseFloat(e.target.value.replace(",", ".")); if (v >= +e.target.min && v <= +e.target.max) { R[k] = v; garde(); } else e.target.value = R[k]; if (T && !S) fiche(); };
   if ($("vb")) $("vb").onclick = () => { blocs = []; ecrit("blocs", blocs); blocsCarte(); $("breg").onclick(); };
@@ -708,6 +725,7 @@ function lien() {
 }
 addEventListener("hashchange", lien);
 if (!lien()) { const c = lit("encours", null); if (c?.p) { localStorage.removeItem("sente-encours"); const pts = decode(c.p, 1e5); finir({ pts, h: c.h, alt: c.alt, d: cumul(pts).at(-1), date: c.date, sport: c.sport, s: c.h.at(-1) || 1 }); } }
+N?.pret();
 </script>
 </body>
 </html>

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <color name="sapin">#232f2b</color>
+  <style name="Sente" parent="android:Theme.Material.NoActionBar">
+    <item name="android:windowBackground">@color/sapin</item><item name="android:statusBarColor">@color/sapin</item><item name="android:navigationBarColor">@color/sapin</item>
+  </style>
+</resources>
