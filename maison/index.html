@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#1d4f91">
+<title>Maison à jour</title>
+<link rel="icon" href="icone-192.png"><link rel="apple-touch-icon" href="icone-192.png">
+<link rel="manifest" href="manifest.webmanifest">
+<style>
+@font-face{font-family:Lisible;src:url(police.woff2) format("woff2");font-weight:200 800;font-display:swap}
+:root{color-scheme:light dark;--bleu:light-dark(#1d4f91,#17386a);--fond:light-dark(#fff,#0d1826);--encre:light-dark(#12233d,#eef3fa);--gris:light-dark(#53627a,#a9b8ce);--trait:light-dark(#d9e0ea,#26364d);--champ:light-dark(#eef3fa,#17263a);--action:light-dark(#1d4f91,#8dbbff);--suraction:light-dark(#fff,#0d1826);--retard:light-dark(#b53512,#ff9d80);--lampe:#ffd35c}
+*{box-sizing:border-box;min-width:0}[hidden]{display:none!important}
+html,body{height:100%}body{margin:0;background:var(--fond);color:var(--encre);font:400 18px/1.4 Lisible,system-ui,sans-serif;-webkit-tap-highlight-color:transparent}
+button,input,select,textarea{font:inherit;color:inherit}button{cursor:pointer;border:0;background:none}
+:focus-visible{outline:3px solid var(--action);outline-offset:2px}
+h1,h2,h3,p{margin:0}
+.l{max-width:42rem;margin:0 auto;padding-inline:max(18px,env(safe-area-inset-left)) max(18px,env(safe-area-inset-right))}
+header{background:var(--bleu);color:#fff;padding-top:calc(18px + env(safe-area-inset-top));overflow:hidden}
+header .l{display:grid;grid-template-columns:1fr minmax(96px,150px);gap:12px;align-items:end;min-height:150px}
+header .t{align-self:center;padding-bottom:18px}header p{color:#d5e4fa}
+h1{font-size:clamp(30px,8.4vw,42px);line-height:1.08;font-weight:750;text-wrap:balance;margin-top:4px}
+header svg{display:block;width:100%}
+.roue{position:absolute;right:max(8px,env(safe-area-inset-right));top:calc(6px + env(safe-area-inset-top));width:48px;height:48px;color:#fff;display:grid;place-items:center}
+main{padding-bottom:calc(110px + env(safe-area-inset-bottom))}
+h2{font-size:22px;font-weight:750;margin:28px 0 4px}h2.r{color:var(--retard)}
+ul{list-style:none;margin:0;padding:0}li{border-bottom:1px solid var(--trait)}
+.tache{display:flex;align-items:center;gap:6px}
+.coche{flex:none;width:58px;height:68px;margin-left:-10px;display:grid;place-items:center}
+.coche i{width:34px;height:34px;border-radius:50%;border:3px solid var(--action);display:grid;place-items:center;color:transparent;transition:.15s}
+.coche:hover i{background:var(--champ)}.coche.ok i{background:var(--action);color:var(--suraction)}
+.ouvre{flex:1;text-align:left;padding:12px 0;min-height:68px}.ouvre b{display:block;font-size:19px;font-weight:650;line-height:1.25}.ouvre span{color:var(--gris);font-size:16px}.ouvre .r{color:var(--retard);font-weight:650}
+.off b{color:var(--gris);font-weight:400}
+nav{position:fixed;inset:auto 0 0;background:var(--fond);border-top:1px solid var(--trait);padding-bottom:env(safe-area-inset-bottom)}
+nav div{max-width:42rem;margin:auto;display:grid;grid-template-columns:repeat(3,1fr)}
+nav button{padding:9px 4px 10px;font-size:15px;color:var(--gris);display:grid;justify-items:center;gap:2px}nav button[aria-current=page]{color:var(--action);font-weight:750}
+svg.ic{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.b{display:block;width:100%;min-height:54px;padding:12px 18px;border-radius:12px;background:var(--champ);font-weight:650;text-align:center;text-decoration:none;color:inherit}
+.b.p{background:var(--action);color:var(--suraction)}.b.d{color:var(--retard)}
+.deux{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.puces{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0}
+.puces button{min-height:46px;padding:8px 16px;border-radius:23px;background:var(--champ)}.puces [aria-pressed=true]{background:var(--action);color:var(--suraction);font-weight:650}
+.info{background:var(--champ);border-radius:14px;padding:16px;margin-top:20px;display:grid;gap:12px}
+.g{color:var(--gris)}.vide{padding:28px 0;color:var(--gris)}
+dialog{border:0;padding:0;background:var(--fond);color:inherit;width:min(100%,42rem);max-width:none;max-height:94dvh;margin:auto auto 0;border-radius:20px 20px 0 0;overflow:auto}
+dialog::backdrop{background:#0a1424a6}
+dialog form,dialog>div{padding:22px 18px calc(22px + env(safe-area-inset-bottom));display:grid;gap:16px}
+dialog h2{margin:0;font-size:26px;line-height:1.15;padding-right:44px}.x{position:absolute;right:8px;top:10px;width:48px;height:48px;display:grid;place-items:center}
+label,.lab{display:grid;gap:5px;font-weight:650}label small{font-weight:400;color:var(--gris);font-size:16px}
+input:not([type=checkbox]),select,textarea{width:100%;min-height:52px;border:2px solid var(--trait);border-radius:12px;background:var(--fond);padding:10px 13px;font-weight:400}
+textarea{resize:vertical;min-height:84px}input[aria-invalid=true]{border-color:var(--retard)}
+.mois{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}.mois button{min-height:46px;border-radius:12px;background:var(--champ);padding:0}.mois [aria-pressed=true]{background:var(--action);color:var(--suraction);font-weight:650}
+dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:8px 18px}dt{color:var(--gris)}dd{margin:0;font-weight:650;overflow-wrap:anywhere}
+.inter{display:flex;align-items:center;gap:12px;min-height:54px;font-weight:650}.inter input{width:26px;height:26px;accent-color:var(--action);flex:none}
+#avis{position:fixed;inset:auto 12px calc(92px + env(safe-area-inset-bottom));max-width:40rem;margin:auto;background:light-dark(#12233d,#eef3fa);color:light-dark(#fff,#12233d);border-radius:14px;padding:8px 8px 8px 18px;display:flex;align-items:center;gap:6px;z-index:5}
+#avis span{flex:1}#avis button{min-height:44px;padding:6px 12px;font-weight:750;color:light-dark(var(--lampe),#1d4f91)}
+.choix{display:grid;gap:8px;grid-template-columns:repeat(auto-fill,minmax(250px,1fr))}.choix button{display:flex;gap:12px;align-items:center;text-align:left;min-height:56px;padding:10px 14px;border-radius:12px;background:var(--champ)}
+.choix i{flex:none;width:28px;height:28px;border-radius:8px;border:2.5px solid var(--gris);display:grid;place-items:center;color:transparent}.choix [aria-pressed=true]{font-weight:650}.choix [aria-pressed=true] i{background:var(--action);border-color:var(--action);color:var(--suraction)}
+.colle{position:sticky;bottom:0;background:var(--fond);padding-block:12px calc(12px + env(safe-area-inset-bottom));margin-top:18px}
+code{display:block;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--champ);padding:12px;border-radius:10px;font-size:15px}
+ol{margin:0;padding-left:1.3em;display:grid;gap:10px}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header><div class="l"><div class="t"><p id="jour"></p><h1 id="titre">Maison à jour</h1></div>
+<svg viewBox="0 0 150 130" aria-hidden="true"><circle cx="124" cy="26" r="11" fill="#f4f7fc"/><path d="M0 130V104Q40 88 80 100T150 96V130Z" fill="#163e74"/><path d="M24 62H112V124H24Z" fill="#f3f0e6"/><path d="M80 62H112V124H80Z" fill="#d8d5cc"/><path d="M14 66 38 26H102L122 66Z" fill="#334866"/><path d="M80 66V26H102L122 66Z" fill="#25364f"/><path d="M88 14H99V34H88Z" fill="#c9653f"/><g fill="#ffd35c"><path d="M35 76H51V94H35ZM88 76H102V94H88Z"/></g><path d="M29 75H35V95H29ZM51 75H57V95H51ZM82 75H88V95H82ZM102 75H108V95H102Z" fill="#3f7cc9"/><path d="M62 90a8 8 0 0 1 16 0V124H62Z" fill="#2f66b0"/><path d="M116 124c-8-16 0-34 11-34s20 18 11 34Z" fill="#2f7a5b"/><path d="M127 124c10-10 8-28 2-34 10 1 17 20 9 34Z" fill="#235f46"/><path d="M0 124H150V130H0Z" fill="#12345f"/></svg></div>
+<button class="roue" id="reglages" aria-label="Réglages" hidden><svg class="ic" viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="3"/><circle cx="8" cy="17" r="3"/></svg></button></header>
+<main class="l" id="page"></main>
+<nav id="nav" hidden><div>
+<button data-vue="faire"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg>À faire</button>
+<button data-vue="annee"><svg class="ic" viewBox="0 0 24 24"><path d="M4 6h16v14H4zM4 11h16M8 3v4M16 3v4"/></svg>L'année</button>
+<button data-vue="toutes"><svg class="ic" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></svg>Mes tâches</button>
+</div></nav>
+<div id="avis" role="status" hidden></div>
+<dialog id="d"></dialog>
+<script src="taches.js"></script>
+<script src="appli.js"></script>
+</body></html>
