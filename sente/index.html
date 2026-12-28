@@ -250,26 +250,45 @@ function redite(t) {
   return L ? r / L : 0;
 }
 /** Points de passage sur un cercle qui touche le départ */
-function cercle(dep, metresVises, detour, dir, sens, gigue) {
-  const n = metresVises > 7000 ? 3 : 2, r = metresVises / detour / (2 * (n + 1) * Math.sin(Math.PI / (n + 1))), c = va(dep, dir, r), out = [dep];
-  for (let k = 1; k <= n; k++) { const p = va(c, dir + 180 + sens * 360 * k / (n + 1) + gigue[k], r * (1 + gigue[k + 3] / 100)); p.push(Math.round(Math.min(450, Math.max(80, r * .28)))); out.push(p); }
+function cercle(dep, metresVises, detour, dir, sens, gigue, nb) {
+  const n = nb || (metresVises > 7000 ? 3 : 2), r = metresVises / detour / (2 * (n + 1) * Math.sin(Math.PI / (n + 1))), c = va(dep, dir, r), out = [dep];
+  for (let k = 1; k <= n; k++) { const p = va(c, dir + 180 + sens * 360 * k / (n + 1) + gigue[k] / (nb ? 2 : 1), r * (1 + gigue[(k + 3) % 8] / 100)); p.push(Math.round(Math.min(450, Math.max(80, r * .28)))); out.push(p); }
   out.push(dep); return out;
 }
+/** Remplace chaque point de passage par le milieu d'un vrai chemin voisin (IGN), qui n'est ni privé ni en impasse */
+const TERRE = () => R.niv === "facile" ? ["Chemin", "Route empierrée"] : ["Chemin", "Route empierrée", "Sentier"], vus = new Map();
+async function surChemins(pts, cote) {
+  const bon = TERRE(), pris = new Set(); let n = 0;
+  const lots = await Promise.all(pts.slice(1, -1).map(p => {
+    const dy = cote / 111195, dx = dy / Math.cos(p[1] * RAD), cle = p.slice(0, 2).map(v => v.toFixed(4)).join() + cote;
+    if (!vus.has(cle)) vus.set(cle, wfs("BDTOPO_V3:troncon_de_route", "nature,prive,geometrie", `BBOX(geometrie,${(p[1] - dy).toFixed(5)},${(p[0] - dx).toFixed(5)},${(p[1] + dy).toFixed(5)},${(p[0] + dx).toFixed(5)})`, 600).then(j => j.features, () => { vus.delete(cle); return []; }));
+    return vus.get(cle);
+  }));
+  const out = pts.slice(); lots.forEach((fs, k) => {
+    const p = pts[k + 1], bouts = new Map(), id = c => c[0].toFixed(5) + "," + c[1].toFixed(5), L = fs.map(f => { const g = f.geometry.coordinates; for (const c of [g[0], g.at(-1)]) bouts.set(id(c), (bouts.get(id(c)) || 0) + 1); return { g, f }; });
+    let m = null; for (const { g, f } of L) {
+      if (!bon.includes(f.properties.nature) || f.properties.prive || bouts.get(id(g[0])) < 2 || bouts.get(id(g.at(-1))) < 2 || pris.has(f.id)) continue;
+      const cum = cumul(g), l = cum.at(-1); if (l < 120) continue; const mil = pointA({ pts: g, cum }, l / 2), note = Math.min(l, 1200) - dist(p, mil) * .5; if (!m || note > m.note) m = { note, mil, id: f.id };
+    }
+    if (m) { pris.add(m.id); out[k + 1] = [m.mil[0], m.mil[1], 15]; n++; }
+  });
+  return n ? out : null;
+}
 async function boucle(dep, km, dir, sport, dit) {
-  const but = km * 1000, bons = []; let detour = 1.35, err;
-  const tours = R.bit === "permis" ? 1 : 2;
+  const but = km * 1000, bons = []; let err;
+  const tours = { permis: 1, limite: 2, evite: 3 }[R.bit];
   for (let v = 0; v < tours; v++) {
     const d0 = dir ?? Math.random() * 360, sens = Math.random() < .5 ? 1 : -1, g = Array.from({ length: 8 }, () => (Math.random() - .5) * 26), axe = d0 + (dir === null ? 0 : (Math.random() - .5) * 24);
-    let mieux = null;
+    let mieux = null, detour = 1.35, terre = R.bit !== "permis", nb = terre ? Math.max(3, Math.min(7, Math.round(km / 3.5))) : 0;
     for (let k = 0; k < 3; k++) {
       dit(v ? "Je cherche une variante avec plus de chemins…" : k ? "J'ajuste la distance…" : "Je cherche les chemins…");
-      let t; try { t = await route(cercle(dep, but, detour, axe, sens, g), sport); } catch (e) { err = e; if (!e.code || e.code >= 500) throw e; g.forEach((_, i) => g[i] = (Math.random() - .5) * 60); continue; }
+      let t; try { let l = cercle(dep, but, detour, axe, sens, g, nb); if (terre) { const c = await surChemins(l, Math.min(900, Math.max(300, but / 25))); if (c) l = c; else { terre = false; nb = 0; l = cercle(dep, but, detour, axe, sens, g); } } t = await route(l, sport); } catch (e) { err = e; if (!e.code || e.code >= 500) throw e; if (terre && k) { terre = false; nb = 0; } g.forEach((_, i) => g[i] = (Math.random() - .5) * 60); continue; }
       const L = t.cum.at(-1), e = Math.abs(L / but - 1); t.note = e * 2 + redite(t) * 1.5;
       if (!mieux || t.note < mieux.note) mieux = t;
       if (e < .08) break;
       detour = Math.max(.9, Math.min(4, detour * L / but));
     }
-    if (mieux) { dit("Je regarde le type de sol…"); await sols(mieux).catch(() => {}); if (mieux.sol) mieux.note += mieux.sol.bitume * (R.bit === "evite" ? 1 : .5); bons.push(mieux); }
+    if (mieux) { dit("Je regarde le type de sol…"); await sols(mieux).catch(() => {}); if (mieux.sol) mieux.note += mieux.sol.bitume * (R.bit === "evite" ? 1.5 : .6); bons.push(mieux); }
   }
   if (!bons.length) throw err || new Error("Aucune boucle trouvée");
   return bons.sort((a, b) => a.note - b.note)[0];
