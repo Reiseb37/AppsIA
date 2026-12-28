@@ -2,7 +2,7 @@ name: Sente APK
 on:
   push:
     branches: [main]
-    paths: ["sente/**", "sente-android/**", ".github/workflows/sente-apk.yml"]
+    paths: ["sente-android/**"]   # la version web seule ne refait pas l'APK
   workflow_dispatch:
 permissions:
   contents: write

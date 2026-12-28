@@ -65,6 +65,11 @@ input[type=number]{width:96px;height:46px;text-align:right}
 .ligne{display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:46px}
 .sortie{display:grid;grid-template-columns:1fr auto auto;gap:6px;align-items:center}
 .sortie>button:first-child{text-align:left;padding:8px 0}.sortie small{color:var(--doux);display:block;font-size:.93rem}
+#cliste{display:grid;gap:7px}
+.carteb2{display:grid;grid-template-columns:14px 1fr auto;gap:12px;align-items:center;text-align:left;padding:8px 12px 8px 8px;border-radius:13px;background:var(--creux);border:2.5px solid transparent;min-height:58px}
+.carteb2[aria-pressed=true]{border-color:var(--t);background:var(--fond)}
+.carteb2 i{width:14px;align-self:stretch;border-radius:7px;background:var(--t)}.carteb2 b{font-size:1.2rem}.carteb2 small{display:block;color:var(--doux);font-size:.93rem}.carteb2 em{font-style:normal;font-weight:700}
+#cduo{position:sticky;bottom:0;grid-template-columns:1fr 1.6fr;background:var(--fond);box-shadow:0 0 0 6px var(--fond)}#cduo .b{min-height:56px}
 /* Guidage */
 #virage{position:fixed;z-index:4;left:12px;right:72px;top:calc(12px + var(--haut));max-width:440px;background:#232f2b;color:#fff;border-radius:18px;box-shadow:var(--ombre);padding:12px 16px;display:grid;grid-template-columns:52px 1fr;gap:2px 14px;align-items:center}
 #virage.hors{background:#a94f00}
@@ -118,11 +123,19 @@ body.guide #toast{top:auto;bottom:calc(250px + var(--bas))}
   <button class="b" id="libre">Partir sans tracé, juste enregistrer</button>
 </section>
 
+<section class="feuille" id="choix" hidden>
+  <div class="tete"><h2 id="ctitre"></h2><button class="x" id="cx" aria-label="Fermer"><svg class="i"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+  <div id="cliste"></div>
+  <p class="note" id="cetat" role="status"></p>
+  <button class="b" id="cplus" hidden>En chercher d'autres</button>
+  <div class="duo" id="cduo"><button class="b" id="cvoir">Détails</button><button class="b go" id="cpartir">Partir</button></div>
+</section>
+
 <section class="feuille" id="fiche" hidden>
   <div class="tete"><h2 id="fnom"></h2><button class="x" id="fx" aria-label="Fermer"><svg class="i"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
   <div class="chif" id="fch"></div>
   <button class="b go" id="partir">Partir</button>
-  <div class="duo" id="fduo"><button class="b" id="autre">Autre boucle</button><button class="b" id="garder">Garder</button></div>
+  <div class="duo" id="fduo"><button class="b" id="autre">Autres boucles</button><button class="b" id="garder">Garder</button></div>
   <div id="fsol"></div>
   <canvas id="profil" aria-label="Profil d'altitude"></canvas>
   <div id="falerte"></div>
@@ -277,24 +290,42 @@ async function surChemins(pts, cote) {
   });
   return n ? out : null;
 }
-async function boucle(dep, km, dir, sport, dit) {
-  const but = km * 1000, bons = []; let err;
-  const tours = { permis: 1, limite: 2, evite: 3 }[R.bit];
-  for (let v = 0; v < tours; v++) {
-    const d0 = dir ?? Math.random() * 360, sens = Math.random() < .5 ? 1 : -1, g = Array.from({ length: 8 }, () => (Math.random() - .5) * 26), axe = d0 + (dir === null ? 0 : (Math.random() - .5) * 24);
-    let mieux = null, detour = 1.35, terre = R.bit !== "permis", nb = terre ? Math.max(3, Math.min(7, Math.round(km / 3.5))) : 0;
-    for (let k = 0; k < 3; k++) {
-      dit(v ? "Je cherche une variante avec plus de chemins…" : k ? "J'ajuste la distance…" : "Je cherche les chemins…");
-      let t; try { let l = cercle(dep, but, detour, axe, sens, g, nb); if (terre) { const c = await surChemins(l, Math.min(900, Math.max(300, but / 25))); if (c) l = c; else { terre = false; nb = 0; l = cercle(dep, but, detour, axe, sens, g); } } t = await route(l, sport); } catch (e) { err = e; if (!e.code || e.code >= 500) throw e; if (terre && k) { terre = false; nb = 0; } g.forEach((_, i) => g[i] = (Math.random() - .5) * 60); continue; }
-      const L = t.cum.at(-1), e = Math.abs(L / but - 1); t.note = e * 2 + redite(t) * 1.5;
-      if (!mieux || t.note < mieux.note) mieux = t;
-      if (e < .08) break;
-      detour = Math.max(.9, Math.min(4, detour * L / but));
+/** Points de passage qui obligent à un aller-retour : le tracé y arrive et en repart par le même chemin */
+function culs(t, lieux) {
+  return lieux.map((p, k) => {
+    if (!k || k === lieux.length - 1) return false; let m = [1e9, 0];
+    for (let i = 1; i < t.pts.length; i++) { const [d, f] = surSeg(p, t.pts[i - 1], t.pts[i]); if (d < m[0]) m = [d, t.cum[i - 1] + f * (t.cum[i] - t.cum[i - 1])]; }
+    return [70, 160].some(e => m[1] > e && m[1] + e < t.cum.at(-1) && dist(pointA(t, m[1] - e), pointA(t, m[1] + e)) < 14);
+  });
+}
+/** Part de la boucle t déjà couverte par la boucle u */
+function commun(t, u) {
+  const g = new Set(), c = p => [Math.round(p[0] * 2200), Math.round(p[1] * 3300)]; let n = 0, k = 0;
+  for (let d = 0; d < u.cum.at(-1); d += 25) { const [x, y] = c(pointA(u, d)); for (let i = -1; i < 2; i++) for (let j = -1; j < 2; j++) g.add((x + i) + "," + (y + j)); }
+  for (let d = 0; d < t.cum.at(-1); d += 50) { n++; if (g.has(c(pointA(t, d)).join())) k++; } return n ? k / n : 0;
+}
+const autre = t => { let x = 0, y = 0, n = 0; for (let d = 0; d < t.cum.at(-1); d += 100) { const p = pointA(t, d); x += p[0]; y += p[1]; n++; } return versN(cap(t.pts[0], [x / n, y / n])); };
+/** Une boucle : ajuste la distance, puis retire les allers-retours. r garde le détour moyen d'une boucle à l'autre. */
+async function boucle(dep, km, axe, sport, r, dit, encore) {
+  const but = km * 1000, sens = Math.random() < .5 ? 1 : -1, g = Array.from({ length: 8 }, () => (Math.random() - .5) * 26);
+  let mieux = null, err, detour = r.detour || 1.35, terre = R.bit !== "permis", nb = terre ? Math.max(3, Math.min(7, Math.round(km / 3.5))) : 0;
+  const note = (t, l) => { t.note = Math.abs(t.cum.at(-1) / but - 1) * 2 + redite(t) * 1.5; t.culs = culs(t, l); t.note += t.culs.filter(Boolean).length * .12; if (!mieux || t.note < mieux.note) mieux = t; };
+  for (let k = 0; k < 3 && encore(); k++) {
+    if (k) dit("J'ajuste la distance…");
+    let l = cercle(dep, but, detour, axe, sens, g, nb), t;
+    try {
+      if (terre) { const c = await surChemins(l, Math.min(900, Math.max(300, but / 25))); if (c) l = c; else { terre = false; nb = 0; l = cercle(dep, but, detour, axe, sens, g); } }
+      t = await route(l, sport);
+    } catch (e) { err = e; if (!e.code || e.code >= 500) throw e; if (terre && k) { terre = false; nb = 0; } g.forEach((_, i) => g[i] = (Math.random() - .5) * 60); continue; }
+    note(t, l); const L = t.cum.at(-1), e = Math.abs(L / but - 1);
+    if (e < .12 || k === 2) {
+      if (t.culs.some(Boolean) && encore()) { const m = l.filter((_, i) => !t.culs[i]); if (m.length > 3) { dit("Je retire les allers-retours…"); try { note(await route(m, sport), m); } catch (x) { if (!x.code || x.code >= 500) throw x; } } }
+      r.detour = detour; if (Math.abs(mieux.cum.at(-1) / but - 1) < .15) break;
     }
-    if (mieux) { dit("Je regarde le type de sol…"); await sols(mieux).catch(() => {}); if (mieux.sol) mieux.note += mieux.sol.bitume * (R.bit === "evite" ? 1.5 : .6); bons.push(mieux); }
+    detour = Math.max(.9, Math.min(4, detour * L / but));
   }
-  if (!bons.length) throw err || new Error("Aucune boucle trouvée");
-  return bons.sort((a, b) => a.note - b.note)[0];
+  if (mieux && encore()) { dit("Je regarde le type de sol…"); await sols(mieux).catch(() => {}); }
+  if (!mieux && err) throw err; return mieux;
 }
 /** Type de sol, tronçon par tronçon : t.seg = [{a,b,g}] en mètres, g = bitume | chemin | sentier */
 async function sols(t) {
@@ -363,7 +394,10 @@ try {
 const FC = f => ({ type: "FeatureCollection", features: f }), LS = (c, p = {}) => ({ type: "Feature", properties: p, geometry: { type: "LineString", coordinates: c } });
 pret.then(() => {
   const rond = { "line-cap": "round", "line-join": "round" };
-  for (const s of ["tr", "fait"]) M.addSource(s, { type: "geojson", data: FC([]) });
+  for (const s of ["ch", "tr", "fait"]) M.addSource(s, { type: "geojson", data: FC([]) });
+  M.addLayer({ id: "ch0", type: "line", source: "ch", layout: rond, filter: ["!", ["get", "sel"]], paint: { "line-color": ["get", "c"], "line-width": 4, "line-opacity": .55, "line-offset": ["get", "o"] } });
+  M.addLayer({ id: "ch1", type: "line", source: "ch", layout: rond, filter: ["get", "sel"], paint: { "line-color": "#fff", "line-width": 11 } });
+  M.addLayer({ id: "ch2", type: "line", source: "ch", layout: rond, filter: ["get", "sel"], paint: { "line-color": ["get", "c"], "line-width": 6.5 } });
   M.addLayer({ id: "tr0", type: "line", source: "tr", layout: rond, filter: ["!=", ["get", "g"], "dout"], paint: { "line-color": "#fff", "line-width": 9 } });
   M.addLayer({ id: "tr1", type: "line", source: "tr", layout: rond, filter: ["!=", ["get", "g"], "dout"], paint: { "line-color": ["match", ["get", "g"], "bitume", "#4d5a63", "#c2127c"], "line-width": 5 } });
   M.addLayer({ id: "tr2", type: "line", source: "tr", layout: rond, filter: ["==", ["get", "g"], "dout"], paint: { "line-color": "#ff8a00", "line-width": 7 } });
@@ -385,7 +419,7 @@ function dessine() {
   mDep?.remove(); mArr?.remove(); mDep = mArr = null;
   if (T) { mArr = mk("pt fin", T.pts.at(-1)); if (!S) mDep = mk("pt", T.pts[0]); }
   else { const d = departPt(); if (d) mDep = mk("pt", d); if (R.type === "aller" && arr) mArr = mk("pt fin", arr.p); }
-  anneau();
+  dessineChoix(); anneau();
 }
 function blocsCarte() { mBlocs.forEach(m => m.remove()); mBlocs = blocs.map(b => { const m = mk("bloc", b.p); m.getElement().onclick = e => { e.stopPropagation(); panBloc(b); }; return m; }); }
 function cadre(pts, marge = 34) {
@@ -418,7 +452,7 @@ window.natifPos = (lon, lat, acc, v, c, alt, t) => { gpsErr = ""; if (!essaiOn) 
 window.natifErreur = x => { gpsErr = x; toast(x, 6000); };
 window.natifGpx = (texte, nom) => { if (S) toast("Termine d'abord ta sortie."); else importe(texte, nom); };
 /** Bouton retour d'Android : vrai si l'appli s'en est servie */
-window.natifRetour = () => { if (vise) { vise = null; $("vise").hidden = true; $("prep").hidden = false; anneau(); } else if (!$("pan").hidden) ferme(); else if (!$("fiche").hidden) $("fx").onclick(); else return false; return true; };
+window.natifRetour = () => { if (vise) { vise = null; $("vise").hidden = true; $("prep").hidden = false; anneau(); } else if (!$("pan").hidden) ferme(); else if (!$("fiche").hidden) $("fx").onclick(); else if (!$("choix").hidden) $("cx").onclick(); else return false; return true; };
 
 /* ---------- Anneau de direction ---------- */
 let mAn;
@@ -448,8 +482,8 @@ function vueBoucle() {   // le cercle affiché couvre à peu près la boucle dem
 
 /* ---------- Feuilles ---------- */
 let tt; function toast(x, ms = 3600) { $("toast").textContent = x; $("toast").hidden = false; clearTimeout(tt); tt = setTimeout(() => $("toast").hidden = true, ms); }
-function montre(id) { for (const f of ["prep", "fiche", "nav"]) $(f).hidden = f !== id; $("pan").hidden = true; $("marque").hidden = id === "nav"; $("virage").hidden = id !== "nav" || !T; $("bnord").hidden = id !== "nav"; $("bliste").hidden = $("breg").hidden = id === "nav"; document.body.classList.toggle("guide", id === "nav"); anneau(); }
-let retourPan; function ouvre(titre, html) { retourPan ??= ["prep", "fiche", "nav"].find(f => !$(f).hidden); $("ptit").textContent = titre; $("pcorps").innerHTML = html; $(retourPan).hidden = true; $("pan").hidden = false; $("pan").scrollTop = 0; anneau(); }
+function montre(id) { for (const f of ["prep", "choix", "fiche", "nav"]) $(f).hidden = f !== id; $("pan").hidden = true; $("marque").hidden = id === "nav"; $("virage").hidden = id !== "nav" || !T; $("bnord").hidden = id !== "nav"; $("bliste").hidden = $("breg").hidden = id === "nav"; document.body.classList.toggle("guide", id === "nav"); anneau(); }
+let retourPan; function ouvre(titre, html) { retourPan ??= ["prep", "choix", "fiche", "nav"].find(f => !$(f).hidden); $("ptit").textContent = titre; $("pcorps").innerHTML = html; $(retourPan).hidden = true; $("pan").hidden = false; $("pan").scrollTop = 0; anneau(); }
 function ferme() { if ($("pan").hidden) return; $("pan").hidden = true; if (retourPan) $(retourPan).hidden = false; retourPan = null; anneau(); }
 $("px").onclick = ferme;
 function seg(id, choix, val, f) { const e = $(id); e.innerHTML = Object.entries(choix).map(([k, v]) => `<button data-k="${k}" aria-pressed="${k === val}">${v}</button>`).join(""); e.onclick = ev => { const b = ev.target.closest("button"); if (b) f(b.dataset.k); }; }
@@ -481,27 +515,67 @@ function choisir(quoi) {
   $("rcarte").onclick = () => { ferme(); $("prep").hidden = true; vise = p => { vise = null; $("vise").hidden = true; $("prep").hidden = false; met(p, "point sur la carte"); }; $("vise").textContent = quoi === "dep" ? "Touche ton point de départ" : "Touche ton arrivée"; $("vise").hidden = false; anneau(); };
 }
 $("ldep").onclick = () => choisir("dep"); $("larr").onclick = () => choisir("arr");
-M?.on("click", e => { if (vise) vise([e.lngLat.lng, e.lngLat.lat]); });
+M?.on("click", e => {
+  if (vise) return vise([e.lngLat.lng, e.lngLat.lat]); if (!C || T || S || $("choix").hidden) return; const { x, y } = e.point;
+  const f = M.queryRenderedFeatures([[x - 14, y - 14], [x + 14, y + 14]], { layers: ["ch0", "ch2"] }), g = f.find(q => q.properties.i !== C.sel) || f[0]; if (g) prendre(g.properties.i);
+});
 M?.on("moveend", () => { clearTimeout(gps.v); gps.v = setTimeout(() => ecrit("vue", { c: M.getCenter().toArray(), z: M.getZoom() }), 600); });
 
 /* ---------- Calcul ---------- */
 const panne = e => !navigator.onLine ? "Pas de réseau : le tracé se calcule en ligne." : e.vh === 171 || e.vh === 442 || e.vh === 170 ? "Aucun chemin praticable ne relie ces points. Change de direction ou de distance." : e.code === 429 ? "Le serveur d'itinéraires est très demandé. Réessaie dans une minute." : "Le serveur d'itinéraires ne répond pas. Réessaie dans un instant.";
-let occupe = false;
+let occupe = false, C = null, jeton = 0;   // C : les boucles proposées { l: [tracés], sel, fini, touche }
+const TEINTES = ["#1769e0", "#d0156f", "#00896b", "#e07a00"], NB = 4;
 async function calcule() {
   if (occupe) return; const d = departPt();
   if (!d) { gps(); toast(gpsErr || "Je n'ai pas encore ta position. Attends un instant ou choisis un départ."); return; }
   if (R.type === "aller" && !arr) return choisir("arr");
-  occupe = true; const bs = [$("calc"), $("autre")], avant = bs.map(b => b.textContent), dit = x => bs.forEach(b => { b.textContent = x; b.disabled = true; }), sport = R.sport;
+  occupe = true; const b = $("calc"), dit = x => { b.textContent = x; b.disabled = true; }, sport = R.sport;
   try {
     dit("Je cherche les chemins…");
-    let t; if (R.type === "boucle") { t = await boucle(d, R.km[sport], dir, sport, dit); t.nom = "Boucle " + (dir === null ? "de " + fr(t.cum.at(-1) / 1000) + " km" : versN(dir)); t.bcl = true; }
-    else { t = await route([d, arr.p], sport); t.nom = "Vers " + arr.n; dit("Je regarde le type de sol…"); await sols(t).catch(() => {}); }
-    ouvreTrace(t); verifie(t);
+    if (R.type === "boucle") await proposer(d, sport, dit);
+    else { const t = await route([d, arr.p], sport); t.nom = "Vers " + arr.n; dit("Je regarde le type de sol…"); await sols(t).catch(() => {}); C = null; ouvreTrace(t); verifie(t); }
   } catch (e) { console.warn(e); toast(panne(e), 6000); }
-  finally { occupe = false; bs.forEach((b, i) => { b.textContent = avant[i]; b.disabled = false; }); prep(); }
+  finally { occupe = false; b.disabled = false; prep(); }
 }
+/** Rend la main dès la première boucle trouvée ; les suivantes arrivent pendant qu'on regarde. */
+function proposer(d, sport, dit) {
+  const j = ++jeton, moi = { l: [], sel: 0, fini: false, touche: false, dep: d.slice(0, 2), sport }, km = R.km[sport], choisie = dir, base = dir ?? Math.random() * 360, r = {}, encore = () => j === jeton;
+  return new Promise((ok, ko) => (async () => {
+    let err, rates = 0;
+    for (let i = 0; moi.l.length < NB && i < NB + 3 && encore(); i++) {
+      const axe = choisie === null ? base + i * 360 / NB + (i >= NB ? 45 : 0) : base + [0, -28, 28, 0, -45, 45, 14][i];
+      const parle = x => { if (!encore()) return; if (moi.l.length) { moi.etat = x; choix(); } else dit(x); };
+      let t; try { t = await boucle(d, km, axe, sport, r, parle, encore); } catch (e) { err = e; if (++rates > 1 || !e.code || e.code === 429) break; continue; }
+      if (!encore()) return ok(); if (!t || moi.l.some(u => commun(t, u) > .7)) continue;
+      t.bcl = true; t.nom = "Boucle " + autre(t); t.teinte = TEINTES[moi.l.length]; moi.l.push(t); moi.etat = "Je cherche une autre boucle…";
+      if (moi.l.length === 1) { C = moi; T = null; montre("choix"); ok(); }
+      choix(); dessineChoix(); if (!moi.touche && !$("choix").hidden) pret.then(cadreChoix);
+      t.verif = "cours"; prives(t).then(() => { if (C === moi) { choix(); if (T === t) { fiche(); dessine(); } } });
+    }
+    if (!encore()) return ok(); moi.fini = true; if (moi.l.length) choix(); else ko(err || Object.assign(new Error("rien"), { vh: 442 }));
+  })().catch(ko));
+}
+const cadreChoix = () => C && !$("choix").hidden && cadre(C.l.flatMap(t => t.pts));
+function choix() {
+  if (!C) return; const n = C.l.length;
+  $("cliste").innerHTML = C.l.map((t, i) => { const L = t.cum.at(-1), o = t.dout?.length, x = [t.verif === "cours" ? "vérification…" : o ? o + (o > 1 ? " passages à vérifier" : " passage à vérifier") : ""].filter(Boolean).join(", ");
+    return `<button class="carteb2" data-i="${i}" aria-pressed="${i === C.sel}" style="--t:${t.teinte}"><i></i><span><b>${fr(L / 1000, 1)} km</b> ${esc(autre(t))}<small>${t.sol ? fr((1 - t.sol.bitume) * 100) + "\u00a0% chemins, " : ""}+${fr(t.dp)} m${x ? ", " + x : ""}</small></span><em>${hm(duree(t.sport, L, t.dp))}</em></button>`; }).join("");
+  $("ctitre").textContent = n > 1 ? "Choisis ta boucle" : C.fini ? "Une seule boucle trouvée" : "Première boucle";
+  $("cetat").hidden = C.fini; $("cetat").textContent = `${n} sur ${NB}. ${C.etat || ""}`; $("cplus").hidden = !C.fini;
+}
+function dessineChoix() {
+  if (!M?.getSource("ch")) return; const on = C && !T && !S && !$("choix").hidden;
+  M.getSource("ch").setData(FC(!on ? [] : C.l.map((t, i) => LS(t.pts.map(p => [p[0], p[1]]), { i, c: t.teinte, sel: i === C.sel, o: (i - 1.5) * 3 }))));
+}
+function prendre(i) { C.sel = i; C.touche = true; choix(); dessineChoix(); }
+$("cliste").onclick = e => { const b = e.target.closest("button"); if (b) prendre(+b.dataset.i); };
+$("cvoir").onclick = () => ouvreTrace(C.l[C.sel]);
+$("cpartir").onclick = () => { if (!moi) { gps(); return toast(gpsErr || "Je cherche ta position, réessaie dans un instant."); } T = C.l[C.sel]; demarre(false); };
+$("cx").onclick = () => { jeton++; C = null; T = null; montre("prep"); prep(); dessine(); vueBoucle(); };
+$("cplus").onclick = async () => { if (occupe) return; occupe = true; const b = $("cplus"), d = C.dep; b.disabled = true; try { await proposer(d, C.sport, x => b.textContent = x); } catch (e) { toast(panne(e), 6000); } finally { occupe = false; b.disabled = false; b.textContent = "En chercher d'autres"; } };
+function retourChoix() { T = null; montre("choix"); choix(); dessine(); cadreChoix(); }
 async function verifie(t) { t.verif = "cours"; if (T === t) fiche(); await prives(t); if (T === t) { fiche(); dessine(); } }
-$("calc").onclick = calcule; $("autre").onclick = calcule;
+$("calc").onclick = calcule; $("autre").onclick = retourChoix;
 function ouvreTrace(t) { T = t; montre("fiche"); fiche(); dessine(); $("fiche").scrollTop = 0; pret.then(() => cadre(t.pts)); meteo(t); }
 
 /* ---------- Fiche ---------- */
@@ -510,7 +584,7 @@ function fiche() {
   const c = [[fr(L / 1000, 1) + " km", "distance"], [t.alt.length ? "+" + fr(t.dp) + " m" : "?", "montée"], t.rec ? [chrono(t.rec.s), "durée"] : [hm(duree(t.sport, L, t.dp)), "à ton rythme"]];
   if (t.sol) c.push([fr((1 - t.sol.bitume) * 100) + " %", "chemins"]); else if (t.rec) c.push(t.sport === "course" ? [allure(t.rec.s / (L / 1000)), "min/km"] : [fr(L / t.rec.s * 3.6, 1), "km/h"]);
   $("fch").innerHTML = c.map(([a, b]) => `<div><b>${esc(a)}</b><small>${b}</small></div>`).join("");
-  $("autre").hidden = !t.bcl; $("fduo").style.gridTemplateColumns = t.bcl ? "" : "1fr"; $("garder").textContent = t.id ? "Gardé" : "Garder"; $("garder").disabled = !!t.id; $("partir").textContent = t.rec ? "Refaire cette sortie" : "Partir";
+  const deC = !!C?.l.includes(t); $("autre").hidden = !deC; $("fduo").style.gridTemplateColumns = deC ? "" : "1fr"; $("garder").textContent = t.id ? "Gardé" : "Garder"; $("garder").disabled = !!t.id; $("partir").textContent = t.rec ? "Refaire cette sortie" : "Partir";
   const G = { sentier: ["Sentier", "#7a0f4f"], chemin: ["Chemin", "#c2127c"], bitume: ["Bitume", "#7d8a92"] };
   $("fsol").innerHTML = !t.sol ? "" : '<div class="sol">' + Object.keys(G).filter(g => t.sol[g] > .005).map(g => `<i style="width:${t.sol[g] * 100}%;background:${G[g][1]}"></i>`).join("") + '</div><div class="leg">' + Object.keys(G).filter(g => t.sol[g] > .005).map(g => `<span><i style="background:${G[g][1]}"></i>${G[g][0]} ${fr(t.sol[g] * L / 1000, 1)} km</span>`).join("") + "</div>";
   const o = t.dout || [];
@@ -522,7 +596,7 @@ $("falerte").onclick = async e => {
   const b = e.target.closest("button[data-v],button[data-e]"); if (!b || occupe) return; const t = T, x = t.dout[b.dataset.v ?? b.dataset.e];
   if (b.dataset.v !== undefined) return cadre(tranche(t, Math.max(0, x.a - 60), Math.min(t.cum.at(-1), x.b + 60)), 60);
   occupe = true; b.textContent = "…";
-  try { const n = await contourne(t, x.a, x.b); n.nom = t.nom; n.bcl = t.bcl; toast("Passage contourné : " + (n.cum.at(-1) >= t.cum.at(-1) ? "+" : "−") + metres(Math.abs(n.cum.at(-1) - t.cum.at(-1)))); await sols(n).catch(() => {}); ouvreTrace(n); verifie(n); }
+  try { const n = await contourne(t, x.a, x.b); n.nom = t.nom; n.bcl = t.bcl; toast("Passage contourné : " + (n.cum.at(-1) >= t.cum.at(-1) ? "+" : "−") + metres(Math.abs(n.cum.at(-1) - t.cum.at(-1)))); await sols(n).catch(() => {}); const i = C ? C.l.indexOf(t) : -1; if (i >= 0) { n.teinte = t.teinte; C.l[i] = n; } ouvreTrace(n); verifie(n); }
   catch (er) { toast(er.sans ? "Pas de détour raisonnable ici." : panne(er), 5000); b.textContent = "Éviter"; } finally { occupe = false; }
 };
 /** Remplace le passage [a,b] par un détour, en rejoignant le tracé de plus en plus loin */
@@ -565,7 +639,7 @@ async function meteo(t) {
     const s = Date.now() / 1000 + j.utc_offset_seconds, iso = new Date(s * 1000).toISOString(), i = Math.max(0, j.hourly.time.indexOf(iso.slice(0, 13) + ":00")), n = Math.max(1, Math.ceil(duree(t.sport, t.cum.at(-1), t.dp) / 3600)), pl = Math.max(...j.hourly.precipitation_probability.slice(i, i + n + 1)), nuit = j.daily.sunset[0], reste = (Date.parse(nuit + "Z") - s * 1000) / 1000;
     $("fmeteo").textContent = `En partant maintenant : ${fr(j.hourly.temperature_2m[i])} °C, vent ${fr(j.hourly.wind_speed_10m[i])} km/h, risque de pluie ${pl}\u00a0%. Le soleil se couche à ${nuit.slice(11, 16).replace(":", " h ")}${reste > 0 && reste < duree(t.sport, t.cum.at(-1), t.dp) ? ", avant la fin de ta sortie : prends une lampe." : "."}`; $("fmeteo").hidden = false; } catch {}
 }
-$("fx").onclick = () => { T = null; dessine(); montre("prep"); prep(); vueBoucle(); if (location.hash) history.replaceState(null, "", location.pathname); };
+$("fx").onclick = () => { if (C?.l.includes(T)) return retourChoix(); T = null; C = null; jeton++; dessine(); montre("prep"); prep(); vueBoucle(); if (location.hash) history.replaceState(null, "", location.pathname); };
 
 /* ---------- Garder, GPX, partage ---------- */
 let sorties = lit("sorties", []);
@@ -604,7 +678,7 @@ function importe(texte, fnom) {
   try { const x = new DOMParser().parseFromString(texte, "text/xml"), P = [...x.getElementsByTagNameNS("*", "trkpt")], Q = P.length ? P : [...x.getElementsByTagNameNS("*", "rtept")]; let q = Q.map(p => [+p.getAttribute("lon"), +p.getAttribute("lat"), parseFloat(p.getElementsByTagNameNS("*", "ele")[0]?.textContent)]).filter(p => isFinite(p[0]) && isFinite(p[1]));
     if (q.length < 2) throw 0;
     const c = cumul(q), L = c.at(-1), alt = []; if (q.every(p => isFinite(p[2]))) for (let d = 0; d <= L; d += 30) alt.push(q[indice(c, d)][2]);
-    ferme(); retourPan = null; ouvreTrace(virages(monter({ pts: simplifie(q.map(p => [p[0], p[1]]), 2), alt, sport: R.sport, nom: (x.getElementsByTagNameNS("*", "name")[0]?.textContent || fnom.replace(/\.gpx$/i, "")).slice(0, 80), imp: true })));
+    ferme(); retourPan = null; C = null; jeton++; ouvreTrace(virages(monter({ pts: simplifie(q.map(p => [p[0], p[1]]), 2), alt, sport: R.sport, nom: (x.getElementsByTagNameNS("*", "name")[0]?.textContent || fnom.replace(/\.gpx$/i, "")).slice(0, 80), imp: true })));
   } catch { toast("Ce fichier n'est pas un GPX lisible.", 5000); }
 }
 
@@ -634,10 +708,10 @@ document.addEventListener("visibilitychange", () => { if (S && !document.hidden)
 function demarre(essai) {
   if (!essai && !moi) { gps(); return toast(gpsErr || "Je cherche ta position, réessaie dans un instant."); }
   S = { t0: Date.now(), d: 0, pts: [], h: [], alt: [], prog: 0, base: 0, dit: {}, hors: 0, dernH: null, sport: T?.sport || R.sport, essai }; if (T) T = monter({ ...T, cues: T.cues.map(c => ({ ...c })) });
-  suit = true; nordFixe ??= S.sport !== "vtt"; if (mCur) { mCur.remove(); mCur = null; } montre("nav"); dessine(); $("bnord").classList.toggle("on", !nordFixe); $("bmoi").classList.add("on"); $("fin").textContent = essai ? "Arrêter l'essai" : "Terminer"; $("bloque").hidden = !T; if (!essai) eveille(); N?.guide(true, R.ecran, T ? T.nom : "Enregistrement en cours"); parle(T ? "C'est parti. " + (T.cues[0]?.x || "") : "Enregistrement démarré.");
+  if (!essai) { jeton++; C = null; } suit = true; nordFixe ??= S.sport !== "vtt"; if (mCur) { mCur.remove(); mCur = null; } montre("nav"); dessine(); $("bnord").classList.toggle("on", !nordFixe); $("bmoi").classList.add("on"); $("fin").textContent = essai ? "Arrêter l'essai" : "Terminer"; $("bloque").hidden = !T; if (!essai) eveille(); N?.guide(true, R.ecran, T ? T.nom : "Enregistrement en cours"); parle(T ? "C'est parti. " + (T.cues[0]?.x || "") : "Enregistrement démarré.");
   M.jumpTo({ zoom: S.sport === "vtt" ? 16 : 16.6, center: essai ? T.pts[0].slice(0, 2) : moi.p }); if (moi && !essai) suivre(moi); S.tic = setInterval(gros, 1000); gros();
 }
-$("partir").onclick = () => demarre(false); $("libre").onclick = () => { T = null; demarre(false); };
+$("partir").onclick = () => demarre(false); $("libre").onclick = () => { T = null; C = null; jeton++; demarre(false); };
 $("essai").onclick = () => {   // avance tout seul sur le tracé, pour découvrir le guidage au chaud
   const garde0 = moi, t = T; essaiOn = true; demarre(true); let d = 0; const v = S.sport === "vtt" ? 24 : 14; toast("Essai à blanc : l'appli avance toute seule, en accéléré.");
   const f = () => { d = S.saut ?? d + v; S.saut = null; if (T && d <= T.cum.at(-1)) position({ p: pointA(T, d), acc: 5, v: v / 6, cap: cap(pointA(T, d), pointA(T, d + 6)), alt: null, t: Date.now() }); }; f(); S.auto = setInterval(f, 1000); S.fini = () => { essaiOn = false; if (garde0) position(garde0); T = t; };
@@ -690,7 +764,7 @@ $("fin").onclick = () => {
   localStorage.removeItem("sente-encours"); finir({ pts: s.pts, h: s.h, alt: s.alt, d: s.d, date: s.t0, sport: s.sport, s: (Date.now() - s.t0) / 1000 });
 };
 function finir(s) {
-  T = null; if (s.pts.length < 5 || s.d < 50) { toast("Sortie trop courte, je ne la garde pas."); montre("prep"); prep(); dessine(); return vueBoucle(); }
+  T = null; C = null; if (s.pts.length < 5 || s.d < 50) { toast("Sortie trop courte, je ne la garde pas."); montre("prep"); prep(); dessine(); return vueBoucle(); }
   const cum = cumul(s.pts), alt = []; if (s.alt.filter(a => a !== null).length > s.alt.length * .8) { let der = s.alt.find(a => a !== null); const a = s.alt.map(x => der = x ?? der); for (let d = 0; d <= cum.at(-1); d += 30) alt.push(a[indice(cum, d)]); }
   const t = virages(monter({ pts: s.pts, alt, sport: s.sport, date: s.date, nom: SPORTS[s.sport] + " du " + new Date(s.date).toLocaleDateString("fr-FR", { day: "numeric", month: "long" }), rec: { s: s.s, t: s.h } })); [t.dp, t.dm] = denivele(t.alt, 8); garder(t); ouvreTrace(t); toast("Sortie gardée dans Mes sorties");
 }
@@ -704,7 +778,7 @@ $("bcouches").onclick = () => {
 $("bliste").onclick = function liste() {
   ouvre("Mes sorties", `<button class="b" id="imp">Ouvrir un fichier GPX</button><ul>${sorties.map(s => `<li class="sortie"><button data-o="${s.id}"><b>${esc(s.nom)}</b><small>${SPORTS[s.sport] || ""}, ${s.rec ? "faite" : "tracé gardé"} le ${new Date(s.date).toLocaleDateString("fr-FR")}</small></button><button class="mini" data-o="${s.id}">Ouvrir</button><button class="mini" data-s="${s.id}">Effacer</button></li>`).join("") || '<li class="note">Rien pour l\'instant. Les boucles que tu gardes et tes sorties enregistrées arriveront ici.</li>'}</ul>`);
   $("imp").onclick = () => $("fichier").click();
-  $("pcorps").querySelector("ul").onclick = e => { const b = e.target.closest("button"); if (!b) return; if (b.dataset.o) { const s = sorties.find(x => x.id == b.dataset.o); $("pan").hidden = true; retourPan = null; ouvreTrace(deplie(s)); } else if (!b.dataset.ok) { b.dataset.ok = 1; b.textContent = "Sûr ?"; } else { sorties = sorties.filter(x => x.id != b.dataset.s); ecrit("sorties", sorties); liste(); } };
+  $("pcorps").querySelector("ul").onclick = e => { const b = e.target.closest("button"); if (!b) return; if (b.dataset.o) { const s = sorties.find(x => x.id == b.dataset.o); $("pan").hidden = true; retourPan = null; C = null; jeton++; ouvreTrace(deplie(s)); } else if (!b.dataset.ok) { b.dataset.ok = 1; b.textContent = "Sûr ?"; } else { sorties = sorties.filter(x => x.id != b.dataset.s); ecrit("sorties", sorties); liste(); } };
 };
 $("breg").onclick = () => {
   ouvre("Réglages", `<label class="ligne">Consignes vocales<input type="checkbox" id="cvoix" style="width:26px;height:26px" ${R.voix ? "checked" : ""}></label>${N ? `<label class="ligne">Virages en notification, pour la montre<input type="checkbox" id="cnotif" style="width:26px;height:26px" ${R.notif ? "checked" : ""}></label><label class="ligne">Garder l'écran allumé en sortie<input type="checkbox" id="cecran" style="width:26px;height:26px" ${R.ecran ? "checked" : ""}></label>` : ""}<h3>Ton rythme sur le plat</h3><label class="ligne">VTT, en km/h<input type="number" id="r1" min="5" max="40" step="0.5" inputmode="decimal" value="${R.vVtt}"></label><label class="ligne">Rando, en km/h<input type="number" id="r2" min="1" max="8" step="0.1" inputmode="decimal" value="${R.vRando}"></label><label class="ligne">Course, en minutes par km (6,5 = 6'30)<input type="number" id="r3" min="3" max="12" step="0.1" inputmode="decimal" value="${R.aCourse}"></label><p class="note">La montée s'ajoute au calcul : 100 m de dénivelé comptent comme 1 km de plus à pied.</p><h3>Passages bloqués</h3><div class="ligne"><span>${blocs.length ? blocs.length + (blocs.length > 1 ? " signalés, évités" : " signalé, évité") + " dans les calculs" : "Aucun pour l'instant"}</span>${blocs.length ? '<button class="mini" id="vb">Tout effacer</button>' : ""}</div><h3>Tes données</h3><p class="note">${N ? "Tes sorties restent dans l'appli : la désinstaller les supprime." : "Tes sorties restent dans ce navigateur : les effacer du navigateur les supprime."} Le départ, l'arrivée et le tracé partent vers des services publics pour les calculs : itinéraire et sol (OpenStreetMap Allemagne, FOSSGIS), adresses et cadastre (IGN), météo (Open-Meteo). Itinéraires © contributeurs OpenStreetMap.</p>`);
@@ -721,7 +795,7 @@ document.documentElement.classList.toggle("nuit", R.nuit); prep(); gps();
 if ("serviceWorker" in navigator && /^https?:$/.test(location.protocol)) navigator.serviceWorker.register("sw.js").catch(() => {});
 function lien() {
   const q = new URLSearchParams(location.hash.slice(1).replace(/\+/g, "%2B")); if (!q.get("t")) return false;
-  try { const pts = decode(q.get("t"), 1e5); if (pts.length < 2 || pts.some(p => !(Math.abs(p[1]) <= 85 && Math.abs(p[0]) <= 180))) throw 0; if (S) return true; ouvreTrace(virages(monter({ pts, alt: [], sport: SPORTS[q.get("s")] ? q.get("s") : "rando", nom: (q.get("n") || "Tracé reçu").slice(0, 60), imp: true }))); return true; } catch { toast("Ce lien est incomplet : demande qu'on te le renvoie.", 6000); return false; }
+  try { const pts = decode(q.get("t"), 1e5); if (pts.length < 2 || pts.some(p => !(Math.abs(p[1]) <= 85 && Math.abs(p[0]) <= 180))) throw 0; if (S) return true; C = null; jeton++; ouvreTrace(virages(monter({ pts, alt: [], sport: SPORTS[q.get("s")] ? q.get("s") : "rando", nom: (q.get("n") || "Tracé reçu").slice(0, 60), imp: true }))); return true; } catch { toast("Ce lien est incomplet : demande qu'on te le renvoie.", 6000); return false; }
 }
 addEventListener("hashchange", lien);
 if (!lien()) { const c = lit("encours", null); if (c?.p) { localStorage.removeItem("sente-encours"); const pts = decode(c.p, 1e5); finir({ pts, h: c.h, alt: c.alt, d: cumul(pts).at(-1), date: c.date, sport: c.sport, s: c.h.at(-1) || 1 }); } }
