@@ -1,0 +1,20 @@
+INFO         |   androidboot.veritymode=enforcing
+WARNING: cannnot unmap ptr 0x7f64fd601000 as it is in the protected range from 0x7f63fd600000 to 0x7f64fd800000
+pc_memory_init: above 4g size: 40000000
+INFO         | Monitoring duration of emulator setup.
+WARNING      | The emulator now requires a signed jwt token for gRPC access! Use the -grpc flag if you really want an open unprotected grpc port
+INFO         | Using security allow list from: /usr/local/lib/android/sdk/emulator/lib/emulator_access.json
+INFO         | The active JSON Web Key Sets can be found here: /run/user/1001/avd/running/2701/jwks/00db314c-1a90-47db-99a3-3645ae01eebd/active.jwk
+INFO         | Scanning /run/user/1001/avd/running/2701/jwks/00db314c-1a90-47db-99a3-3645ae01eebd for jwk keys.
+INFO         | Started GRPC server at 127.0.0.1:8554, security: Local, auth: +token
+INFO         | Advertising in: /run/user/1001/avd/running/pid_2701.ini
+INFO         | Activated packet streamer for bluetooth emulation
+INFO         | Successfully initialized netsim WiFi
+INFO         | Setting display: 0 configuration to: 1080x2400, dpi: 420x420 
+INFO         | setDisplayActiveConfig: id:0, 1080x2400
+INFO         | emulatorSetupEnvironment: Environment scene is not required
+USER_INFO    | Emulator is performing a full startup. This may take upto two minutes, or more.
+WARNING      | Failed to process .ini file /home/runner/.android/emu-update-last-check.ini for reading.
+WARNING      | Failed to process .ini file /home/runner/.android/emu-update-last-check.ini for reading.
+INFO         | Boot completed in 35061 ms
+INFO         | Increasing screen off timeout, logcat buffer size to 2M.

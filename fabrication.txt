@@ -1,0 +1,12 @@
+Note: src/fr/seb/sente/Ecran.java uses or overrides a deprecated API.
+Note: Recompile with -Xlint:deprecation for details.
+V3.0 Signer: certificate DN: CN=Sente test
+V3.0 Signer: certificate SHA-256 digest: 13d77feec40375568dfb4f8b5b3f06b24317617cafc972cb33f45ec892a02ca9
+V3.0 Signer: certificate SHA-1 digest: b7690e2b36b619a79c788ac307d16cd80de02715
+-rw-r--r-- 1 runner runner 411146 Dec 28 09:26 sortie/sente.apk
+Note: src/fr/seb/sente/Ecran.java uses or overrides a deprecated API.
+Note: Recompile with -Xlint:deprecation for details.
+V3.0 Signer: certificate DN: CN=Sente test
+V3.0 Signer: certificate SHA-256 digest: 13d77feec40375568dfb4f8b5b3f06b24317617cafc972cb33f45ec892a02ca9
+V3.0 Signer: certificate SHA-1 digest: b7690e2b36b619a79c788ac307d16cd80de02715
+-rw-r--r-- 1 runner runner 411146 Dec 28 09:26 sortie/sente.apk

@@ -1,0 +1,15 @@
+--------- beginning of main
+12-28 09:28:22.112  1826  1933 I chromium: [INFO:variations_seed_loader.cc(66)] Failed to open file for reading.: No such file or directory (2)
+12-28 09:28:22.119  1826  1933 I chromium: [INFO:variations_seed_loader.cc(66)] Failed to open file for reading.: No such file or directory (2)
+12-28 09:28:23.082  1826  1971 W chromium: [WARNING:dns_config_service_android.cc(81)] Failed to read DnsConfig.
+12-28 09:28:23.745  1337  2092 W chromium: [1228/092823.745297:WARNING:dns_config_service_android.cc(81)] Failed to read DnsConfig.
+12-28 09:28:23.796  1987  2086 W chromium: [WARNING:runtime_features.cc(694)] SharedStorage for M118+ cannot be enabled in this configuration. Use --enable-features=SharedStorageAPI,SharedStorageAPIM118 in addition.
+12-28 09:28:23.805  1987  2086 W chromium: [WARNING:runtime_features.cc(730)] AttributionReportingCrossAppWeb cannot be enabled in this configuration. Use --enable-features=ConversionMeasurement,AttributionReportingCrossAppWeb in addition.
+12-28 09:28:23.938  1987  2086 I chromium: [INFO:viewport_data.cc(133)] E2E_Used ViewportFitCover
+12-28 09:28:24.061  1987  2086 I chromium: [INFO:viewport_data.cc(133)] E2E_Used ViewportFitCover
+12-28 09:28:24.129  1987  2086 I chromium: [INFO:document_style_environment_variables.cc(104)] E2E_Used SafeAreaInsetBottom
+12-28 09:28:25.979  1243  2193 W chromium: [1228/092825.979159:WARNING:dns_config_service_android.cc(81)] Failed to read DnsConfig.
+12-28 09:28:41.116  1481  2933 W chromium: [1228/092841.116196:WARNING:url_request_context_config.cc(716)] Unrecognized Cronet experimental option "enable_telemetry" with params "false
+12-28 09:28:41.116  1481  2933 W chromium: 
+12-28 09:28:54.627  1481  3690 W chromium: [1228/092854.627891:WARNING:url_request_context_config.cc(716)] Unrecognized Cronet experimental option "enable_telemetry" with params "false
+12-28 09:28:54.627  1481  3690 W chromium: 
